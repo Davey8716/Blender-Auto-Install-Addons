@@ -18,7 +18,8 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('Blender Batch Add-on Installer')
-        self.resize(1200, 820)
+        available = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1200, available.width()), min(1000, available.height()))
         self.setStyleSheet('''
             QPushButton { background-color: #2563a8; color: white; border: 1px solid #1e5088;
                           border-radius: 4px; padding: 6px 14px; }
@@ -40,10 +41,13 @@ class Window(QMainWindow):
         layout = QVBoxLayout(root)
         self.inputs = QWidget()
         inputs = QVBoxLayout(self.inputs)
-        inputs.setContentsMargins(0, 0, 0, 0)
+        inputs.setContentsMargins(11, 0, 0, 0)
         self.blender = QLineEdit(self.settings.value('blender', self.default_blender()))
         self.path_row(inputs, 'Blender executable', self.blender, self.pick_blender)
         layout.addWidget(self.inputs)
+        self.refresh = QPushButton('Refresh installed items')
+        self.refresh.clicked.connect(lambda: self.launch('refresh'))
+        layout.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignLeft)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
         install_page = QWidget()
@@ -72,13 +76,10 @@ class Window(QMainWindow):
         self.tabs.addTab(install_page, 'Install from folder')
         installed_page = QWidget()
         installed_layout = QVBoxLayout(installed_page)
-        self.refresh = QPushButton('Refresh installed items')
-        self.refresh.clicked.connect(lambda: self.launch('refresh'))
-        installed_layout.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignLeft)
         self.installed_table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Installed path'])
         installed_layout.addWidget(self.installed_table)
         controls = QHBoxLayout()
-        self.selection_buttons(controls, self.installed_table)
+        self.installed_selection_buttons = self.selection_buttons(controls, self.installed_table)
         self.enable_selected = QPushButton('Enable selected')
         self.enable_selected.clicked.connect(self.start_enable)
         controls.addWidget(self.enable_selected)
@@ -90,6 +91,8 @@ class Window(QMainWindow):
         installed_layout.addLayout(controls)
         installed_layout.addWidget(QLabel('User-installed items only. Asset files are retained unless deletion is checked.'))
         self.tabs.addTab(installed_page, 'Installed items')
+        self.blender.textChanged.connect(self.update_installed_controls)
+        self.update_installed_controls()
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
         self.message = QLabel('Choose Blender, then scan archives or refresh installed items.')
         layout.addWidget(self.message)
@@ -99,7 +102,7 @@ class Window(QMainWindow):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setPlaceholderText('Batch results and Blender error details appear here.')
-        self.log.setMaximumHeight(170)
+        self.log.setMaximumHeight(110)
         layout.addWidget(self.log)
 
     @staticmethod
@@ -110,11 +113,15 @@ class Window(QMainWindow):
 
     def path_row(self, layout, label, field, callback):
         row = QHBoxLayout()
-        row.addWidget(QLabel(label))
+        caption = QLabel(label)
+        caption.setFixedWidth(120)
+        row.addWidget(caption)
+        field.setFixedWidth(600)
         row.addWidget(field)
         button = QPushButton('Browse…')
         button.clicked.connect(callback)
         row.addWidget(button)
+        row.addStretch()
         layout.addLayout(row)
 
     @staticmethod
@@ -129,10 +136,20 @@ class Window(QMainWindow):
         return table
 
     def selection_buttons(self, layout, table):
+        buttons = []
         for label, checked in [('Select all', True), ('Clear', False)]:
             button = QPushButton(label)
             button.clicked.connect(lambda _=False, t=table, c=checked: self.select_all(t, c))
             layout.addWidget(button)
+            buttons.append(button)
+        return buttons
+
+    def update_installed_controls(self):
+        enabled = bool(self.items) and self.inventory_target == self.blender.text()
+        self.tabs.setTabEnabled(1, enabled)
+        for widget in [self.installed_table, self.enable_selected, self.delete_files,
+                       self.uninstall, *self.installed_selection_buttons]:
+            widget.setEnabled(enabled)
 
     @staticmethod
     def select_all(table, checked):
@@ -248,6 +265,7 @@ class Window(QMainWindow):
         self.operation_selected = kwargs.get('selected', [])
         self.pending, self.error = None, None
         self.inputs.setEnabled(False)
+        self.refresh.setEnabled(False)
         self.tabs.setEnabled(False)
         self.worker = Worker(action, self.blender.text(), self.store, **kwargs)
         self.worker.completed.connect(self.receive)
@@ -277,6 +295,7 @@ class Window(QMainWindow):
 
     def worker_finished(self):
         self.inputs.setEnabled(True)
+        self.refresh.setEnabled(True)
         self.tabs.setEnabled(True)
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
@@ -298,8 +317,7 @@ class Window(QMainWindow):
                 status = status_for(package, inv, self.store)
                 duplicate = counts[(package.kind, package.package_id)] > 1
                 detail = package.detail + ('; duplicate identity — select only one' if duplicate else '')
-                checked = bool(package.package_id) and status in ('Not installed', 'Installed, disabled') and not duplicate
-                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path], bool(package.package_id), checked)
+                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path], bool(package.package_id))
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
                 self.table.item(row, 3).setText(status_for(package, inv, self.store))
@@ -309,6 +327,7 @@ class Window(QMainWindow):
             asset = item['kind'] == 'Asset library'
             detail = ('App-managed files' if item.get('managed') else 'External library; files retained') if asset else item.get('startup_error', '')
             self.put_row(self.installed_table, row, [item['name'], item['kind'], 'Registered' if asset else enablement(item), detail, item['path']])
+        self.update_installed_controls()
         self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
 
     def closeEvent(self, event):
