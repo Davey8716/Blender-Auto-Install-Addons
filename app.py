@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
+    QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget)
 
 from backend import LibraryStore, installed_items, status_for, enablement, key
@@ -21,7 +21,7 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle('Blender Batch Add-on Installer')
         available = QApplication.primaryScreen().availableGeometry()
-        self.resize(min(1600, available.width()), min(1000, available.height()))
+        self.resize(min(1900, available.width()), min(1000, available.height()))
         self.setStyleSheet('''
             QPushButton { background-color: #2563a8; color: white; border: 1px solid #1e5088;
                           border-radius: 4px; padding: 6px 14px; }
@@ -58,9 +58,11 @@ class Window(QMainWindow):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setPlaceholderText('Batch results and Blender error details appear here.')
-        self.log.setMinimumWidth(300)
-        self.log.setMaximumWidth(400)
-        content.addWidget(self.log)
+        self.log.setMinimumWidth(600)
+        self.log.setMaximumWidth(700)
+        log_layout = QVBoxLayout()
+        content.addLayout(log_layout)
+        log_layout.addWidget(self.log)
         layout.addLayout(content, 1)
         install_page = QWidget()
         install_layout = QVBoxLayout(install_page)
@@ -103,6 +105,9 @@ class Window(QMainWindow):
         installed_layout.addLayout(controls)
         installed_layout.addWidget(QLabel('User-installed items only. Asset files are retained unless deletion is checked.'))
         self.tabs.addTab(installed_page, 'Installed items')
+        tab_height = self.tabs.tabBar().sizeHint().height()
+        overlap = self.style().pixelMetric(QStyle.PixelMetric.PM_TabBarBaseOverlap, None, self.tabs)
+        log_layout.setContentsMargins(0, max(0, tab_height - overlap), 0, 0)
         self.blender.textChanged.connect(self.restore_inventory)
         self.update_installed_controls()
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
