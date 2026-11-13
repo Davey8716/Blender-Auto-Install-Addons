@@ -2,16 +2,18 @@
 import sys
 import os
 from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, Qt
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget)
 
-from backend import LibraryStore, installed_items, status_for, enablement
+from backend import LibraryStore, installed_items, status_for, enablement, key
 from worker import Worker
+from scanner import Package
 
 
 class Window(QMainWindow):
@@ -19,7 +21,7 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle('Blender Batch Add-on Installer')
         available = QApplication.primaryScreen().availableGeometry()
-        self.resize(min(1200, available.width()), min(1000, available.height()))
+        self.resize(min(1600, available.width()), min(1000, available.height()))
         self.setStyleSheet('''
             QPushButton { background-color: #2563a8; color: white; border: 1px solid #1e5088;
                           border-radius: 4px; padding: 6px 14px; }
@@ -30,6 +32,8 @@ class Window(QMainWindow):
         self.settings = QSettings('BlenderBatchInstaller', 'BlenderBatchInstaller')
         location = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         self.store = LibraryStore(location / 'libraries.json')
+        self.inventory_store = LibraryStore(location / 'installed_items.json')
+        self.scan_store = LibraryStore(location / 'scanned_items.json')
         self.packages, self.items = [], []
         self.scan_target = None
         self.inventory_target = None
@@ -49,7 +53,15 @@ class Window(QMainWindow):
         self.refresh.clicked.connect(lambda: self.launch('refresh'))
         layout.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignLeft)
         self.tabs = QTabWidget()
-        layout.addWidget(self.tabs, 1)
+        content = QHBoxLayout()
+        content.addWidget(self.tabs, 1)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setPlaceholderText('Batch results and Blender error details appear here.')
+        self.log.setMinimumWidth(300)
+        self.log.setMaximumWidth(400)
+        content.addWidget(self.log)
+        layout.addLayout(content, 1)
         install_page = QWidget()
         install_layout = QVBoxLayout(install_page)
         self.folder = QLineEdit(self.settings.value('folder', ''))
@@ -91,7 +103,7 @@ class Window(QMainWindow):
         installed_layout.addLayout(controls)
         installed_layout.addWidget(QLabel('User-installed items only. Asset files are retained unless deletion is checked.'))
         self.tabs.addTab(installed_page, 'Installed items')
-        self.blender.textChanged.connect(self.update_installed_controls)
+        self.blender.textChanged.connect(self.restore_inventory)
         self.update_installed_controls()
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
         self.message = QLabel('Choose Blender, then scan archives or refresh installed items.')
@@ -99,11 +111,9 @@ class Window(QMainWindow):
         self.bar = QProgressBar()
         self.bar.setRange(0, 1)
         layout.addWidget(self.bar)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setPlaceholderText('Batch results and Blender error details appear here.')
-        self.log.setMaximumHeight(110)
-        layout.addWidget(self.log)
+        self.restore_inventory()
+        if not self.restore_scan() and Path(self.folder.text()).is_dir() and self.folder.text().strip() and Path(self.blender.text()).is_file():
+            QTimer.singleShot(0, self.start_scan)
 
     @staticmethod
     def default_blender():
@@ -150,6 +160,57 @@ class Window(QMainWindow):
         for widget in [self.installed_table, self.enable_selected, self.delete_files,
                        self.uninstall, *self.installed_selection_buttons]:
             widget.setEnabled(enabled)
+
+    def restore_inventory(self):
+        self.items = []
+        self.inventory_target = None
+        try:
+            cached = self.inventory_store.load()
+            items = cached.get(key(self.blender.text()), []) if self.blender.text().strip() else []
+            if isinstance(items, list) and all(isinstance(item, dict) and
+                    all(field in item for field in ('name', 'kind', 'path', 'module', 'enabled')) for item in items):
+                self.items = items
+                self.inventory_target = self.blender.text()
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        self.render_installed()
+        self.update_installed_controls()
+        if self.items:
+            self.message.setText('Showing saved installed items. Refresh to check for changes made in Blender.')
+
+    def render_installed(self):
+        self.installed_table.setRowCount(len(self.items))
+        for row, item in enumerate(self.items):
+            asset = item['kind'] == 'Asset library'
+            detail = ('App-managed files' if item.get('managed') else 'External library; files retained') if asset else item.get('startup_error', '')
+            self.put_row(self.installed_table, row, [item['name'], item['kind'], 'Registered' if asset else enablement(item), detail, item['path']])
+
+    def restore_scan(self):
+        try:
+            data = self.scan_store.load()
+            if data.get('blender') != self.blender.text() or data.get('folder') != self.folder.text():
+                return False
+            rows = data['packages']
+            if not isinstance(rows, list):
+                return False
+            packages = [Package(**row['package']) for row in rows]
+            if any(not isinstance(row['status'], str) or not isinstance(row['detail'], str) for row in rows):
+                return False
+            self.packages = packages
+            self.scan_target = (self.blender.text(), self.folder.text())
+            self.table.setRowCount(len(rows))
+            for index, (package, row) in enumerate(zip(packages, rows)):
+                self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path], bool(package.package_id))
+            return True
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return False
+
+    def save_scan(self):
+        if not self.scan_target:
+            return
+        rows = [{'package': asdict(package), 'status': self.table.item(row, 3).text(),
+                 'detail': self.table.item(row, 4).text()} for row, package in enumerate(self.packages)]
+        self.scan_store.save({'blender': self.scan_target[0], 'folder': self.scan_target[1], 'packages': rows})
 
     @staticmethod
     def select_all(table, checked):
@@ -322,11 +383,22 @@ class Window(QMainWindow):
             for row, package in enumerate(self.packages):
                 self.table.item(row, 3).setText(status_for(package, inv, self.store))
         self.items = installed_items(inv, self.store)
-        self.installed_table.setRowCount(len(self.items))
-        for row, item in enumerate(self.items):
-            asset = item['kind'] == 'Asset library'
-            detail = ('App-managed files' if item.get('managed') else 'External library; files retained') if asset else item.get('startup_error', '')
-            self.put_row(self.installed_table, row, [item['name'], item['kind'], 'Registered' if asset else enablement(item), detail, item['path']])
+        self.render_installed()
+        try:
+            try:
+                cached = self.inventory_store.load()
+                if not isinstance(cached, dict):
+                    cached = {}
+            except (OSError, ValueError):
+                cached = {}
+            cached[key(self.operation_executable)] = self.items
+            self.inventory_store.save(cached)
+        except OSError as exc:
+            self.log.appendPlainText('Could not save installed items: ' + str(exc))
+        try:
+            self.save_scan()
+        except OSError as exc:
+            self.log.appendPlainText('Could not save scanned items: ' + str(exc))
         self.update_installed_controls()
         self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
 

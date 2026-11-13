@@ -1,11 +1,12 @@
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from backend import BlenderResultUnknown, BlenderShutdownCrash, LibraryStore
 from scanner import Package
-from worker import StatusUnavailable, Worker
+from worker import StatusUnavailable, Worker, standalone_addon_archive
 
 
 class WorkerTests(unittest.TestCase):
@@ -15,6 +16,26 @@ class WorkerTests(unittest.TestCase):
         self.store = LibraryStore(Path(self.temporary.name) / 'manifest.json')
         self.package = Package('sample.zip', 'Sample', 'Legacy', 'sample')
         self.inventory = {'modules': {'sample': {'enabled': False, 'loaded': False}}, 'repos': [], 'libraries': []}
+
+    def test_standalone_addon_stages_without_shared_license(self):
+        source = Path(self.temporary.name) / 'source.zip'
+        staged = Path(self.temporary.name) / 'staged.zip'
+        with zipfile.ZipFile(source, 'w') as archive:
+            archive.writestr('sample.py', 'bl_info = {}')
+            archive.writestr('license.txt', 'license')
+        self.assertTrue(standalone_addon_archive(source, 'sample', staged))
+        with zipfile.ZipFile(staged) as archive:
+            self.assertEqual(archive.namelist(), ['sample.py'])
+        with zipfile.ZipFile(source) as archive:
+            self.assertIn('license.txt', archive.namelist())
+
+    def test_standalone_addon_keeps_archives_with_other_files_intact(self):
+        source = Path(self.temporary.name) / 'source.zip'
+        staged = Path(self.temporary.name) / 'staged.zip'
+        with zipfile.ZipFile(source, 'w') as archive:
+            for name in ('sample.py', 'license.txt', 'data.json'):
+                archive.writestr(name, '')
+        self.assertFalse(standalone_addon_archive(source, 'sample', staged))
 
     @patch('worker.blender_call')
     def test_installed_disabled_is_enabled_without_reinstalling(self, call):

@@ -1,4 +1,6 @@
 from pathlib import Path
+import tempfile
+import zipfile
 
 from PySide6.QtCore import QThread, Signal
 
@@ -9,6 +11,23 @@ from scanner import scan_folder
 
 class StatusUnavailable(RuntimeError):
     pass
+
+
+def standalone_addon_archive(path, module, destination):
+    """Stage a single-file add-on without a conflicting top-level license file."""
+    with zipfile.ZipFile(path) as source:
+        files = [info for info in source.infolist() if not info.is_dir()]
+        addon = module + '.py'
+        licenses = {'license', 'license.txt', 'license.md', 'licence', 'licence.txt', 'licence.md'}
+        if not any(info.filename == addon for info in files):
+            return False
+        if not any(info.filename.lower() in licenses for info in files):
+            return False
+        if any(info.filename != addon and info.filename.lower() not in licenses for info in files):
+            return False
+        with zipfile.ZipFile(destination, 'w') as staged:
+            staged.writestr(addon, source.read(addon))
+    return True
 
 
 class Worker(QThread):
@@ -77,6 +96,13 @@ class Worker(QThread):
                 self.warnings = []
                 self.operation_completed = False
                 try:
+                    if self.action in ('enable', 'uninstall'):
+                        current = next((entry for entry in installed_items(inv, self.store)
+                                        if entry['kind'] == item['kind'] and entry['module'] == item['module']
+                                        and key(entry['path']) == key(item['path'])), None)
+                        if current is None:
+                            raise RuntimeError('Item no longer matches Blender inventory; refresh the list')
+                        item = current
                     if self.action == 'install':
                         message = self.install(item, inv)
                     elif self.action == 'enable':
@@ -134,7 +160,10 @@ class Worker(QThread):
         if package.kind == 'Legacy':
             module = package.package_id
             if install:
-                self.mutate('legacy-install', path=package.path, module=module, replace=self.replace)
+                with tempfile.TemporaryDirectory(prefix='blender-addon-') as directory:
+                    staged = str(Path(directory) / 'addon.zip')
+                    path = staged if standalone_addon_archive(package.path, module, staged) else package.path
+                    self.mutate('legacy-install', path=path, module=module, replace=self.replace)
                 if self.warnings and module not in self.inventory()['modules']:
                     raise StatusUnavailable('Installation completion was reported, but the add-on was not found on recheck.')
         elif package.kind == 'Extension':

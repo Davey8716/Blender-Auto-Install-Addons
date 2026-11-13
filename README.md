@@ -17,6 +17,8 @@ For asset ZIPs, choose a permanent **Asset destination**. The app extracts each 
 
 In **Installed items**, click **Refresh installed items** to list user-installed add-ons, extensions, and registered libraries without needing their source ZIPs. Select items to enable or uninstall. Blender's bundled add-ons are excluded. Uninstall asks you to review the selection first. Asset files are retained by default; the optional deletion checkbox applies only to asset folders extracted and recorded by this app. Source ZIPs are always retained.
 
+The installed-items list and scanned archive table are saved as JSON in the app's local data folder and restored when the app opens. They are snapshots; refresh or scan again to see changes made outside the app. Before enabling or uninstalling, the app checks the current Blender inventory.
+
 Close all instances of the selected Blender executable before changing anything. The app checks for running Blender processes on Windows and backs up an existing `userpref.blend` into the selected Blender configuration's `batch_installer_backups` folder before each batch. It starts hidden Blender interface processes for enabling and removal, supporting add-ons that require keyboard configuration. These processes exit after the operation; allow the batch to finish before opening Blender.
 
 The app uses Blender's user configuration and saves preferences when enabling add-ons. Only install add-ons you trust: enabling an add-on executes its code. Blender 5.2 is the primary target; older versions may not support extensions or the same command-line operations.
