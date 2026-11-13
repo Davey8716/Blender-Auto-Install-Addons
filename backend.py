@@ -13,6 +13,17 @@ import zipfile
 HELPER = str(Path(__file__).with_name('blender_helper.py'))
 
 
+class BlenderShutdownCrash(RuntimeError):
+    """The helper finished its operation, but Blender exited abnormally afterwards."""
+    def __init__(self, op, data, code, output):
+        super().__init__(f'{op}: Blender reported completion but exited abnormally (exit {code}).\n{output[-4000:]}')
+        self.op, self.data, self.code, self.output = op, data, code, output
+
+
+class BlenderResultUnknown(RuntimeError):
+    """Blender did not provide a complete reply; the operation may have changed state."""
+
+
 def process(args):
     startup = None
     if os.name == 'nt':
@@ -29,12 +40,24 @@ def blender_call(executable, op, gui=False, **values):
         request, reply = Path(directory) / 'request.json', Path(directory) / 'reply.json'
         request.write_text(json.dumps(dict(values, op=op, reply=str(reply))), encoding='utf-8')
         args = [executable] + ([] if gui else ['--background'])
-        code, out, err = process(args + ['--python', HELPER, '--', str(request)])
+        try:
+            code, out, err = process(args + ['--python', HELPER, '--', str(request)])
+        except subprocess.TimeoutExpired as exc:
+            raise BlenderResultUnknown('Blender timed out; operation status is unknown.') from exc
         if not reply.exists():
-            raise RuntimeError('Blender returned no result. ' + (err or out)[-4000:])
-        result = json.loads(reply.read_text(encoding='utf-8'))
-        if code or not result['ok']:
-            raise RuntimeError((result.get('error') or 'Blender process failed') + '\n' + (out + err)[-4000:])
+            raise BlenderResultUnknown('Blender returned no result; operation status is unknown. ' + (err or out)[-4000:])
+        try:
+            result = json.loads(reply.read_text(encoding='utf-8'))
+            if not isinstance(result, dict) or not isinstance(result.get('ok'), bool):
+                raise ValueError('Invalid response')
+        except (OSError, ValueError) as exc:
+            raise BlenderResultUnknown('Blender returned an incomplete or invalid result; operation status is unknown.\n' + (out + err)[-4000:]) from exc
+        if not result['ok']:
+            raise RuntimeError((result.get('error') or 'Blender operation failed') + '\n' + (out + err)[-4000:])
+        if 'data' not in result:
+            raise BlenderResultUnknown('Blender returned an incomplete result; operation status is unknown.')
+        if code:
+            raise BlenderShutdownCrash(op, result['data'], code, out + err)
         return result['data']
 
 

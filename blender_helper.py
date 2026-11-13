@@ -148,8 +148,11 @@ def main():
     except Exception as exc:
         traceback.print_exc()
         reply = {'ok': False, 'error': str(exc)}
-    Path(request['reply']).write_text(json.dumps(reply), encoding='utf-8')
-    print('BATCH_ADDONS_JSON:' + json.dumps(reply), flush=True)
+    reply_path = Path(request['reply'])
+    temporary = reply_path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(reply), encoding='utf-8')
+    temporary.replace(reply_path)
+    print('BATCH_ADDONS_JSON: result written', flush=True)
     if not bpy.app.background:
         bpy.ops.wm.quit_blender()
 

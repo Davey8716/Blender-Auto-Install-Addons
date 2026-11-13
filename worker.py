@@ -2,8 +2,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from backend import blender_call, process, require_closed, status_for, key, installed_items
+from backend import (BlenderResultUnknown, BlenderShutdownCrash, blender_call, process, require_closed,
+                     status_for, key, installed_items)
 from scanner import scan_folder
+
+
+class StatusUnavailable(RuntimeError):
+    pass
 
 
 class Worker(QThread):
@@ -19,6 +24,38 @@ class Worker(QThread):
         self.folder, self.selected = folder, selected
         self.enable, self.replace = enable, replace
         self.destination, self.delete_assets = destination, delete_assets
+        self.warnings = []
+        self.operation_completed = False
+
+    def mutate(self, op, **values):
+        try:
+            result = blender_call(self.executable, op, **values)
+        except BlenderShutdownCrash as exc:
+            crashed = (exc.code & 0xffffffff) in (0xc0000005, 0xc0000409) or 'EXCEPTION_' in exc.output
+            condition = 'crashed during shutdown' if crashed else 'exited abnormally after reporting completion'
+            self.warnings.append('Operation reported complete; Blender ' + condition + '. ' + str(exc))
+            result = exc.data
+        except BlenderResultUnknown as exc:
+            raise StatusUnavailable('Operation status is unknown; check Blender before retrying. ' + str(exc)) from exc
+        self.operation_completed = True
+        return result
+
+    def inventory(self):
+        try:
+            inv = blender_call(self.executable, 'inventory')
+            entries = list(inv['modules'].values()) + [info for repo in inv['repos'] for info in repo['packages'].values()]
+            if any(item.get('enabled') and item.get('startup_error') for item in entries):
+                raise RuntimeError('A saved add-on could not load in background mode')
+            return inv
+        except Exception as background_error:
+            try:
+                return blender_call(self.executable, 'inventory', gui=True)
+            except Exception as gui_error:
+                raise StatusUnavailable('Could not verify Blender status in background or with the interface.\n'
+                                        f'Background: {background_error}\nInterface: {gui_error}') from gui_error
+
+    def with_warnings(self, message):
+        return message + ('\n' + '\n'.join(self.warnings) if self.warnings else '')
 
     def run(self):
         try:
@@ -26,7 +63,7 @@ class Worker(QThread):
             if self.action not in ('scan', 'refresh'):
                 require_closed(self.executable)
                 blender_call(self.executable, 'backup')
-            inv = blender_call(self.executable, 'inventory')
+            inv = self.inventory()
             if self.action == 'scan':
                 packages = scan_folder(self.folder)
                 self.completed.emit({'inventory': inv, 'packages': packages})
@@ -37,20 +74,26 @@ class Worker(QThread):
             for number, (row, item) in enumerate(self.selected, 1):
                 name = item.name if self.action == 'install' else item['name']
                 self.progress.emit(number - 1, len(self.selected), self.action.title() + ': ' + name)
+                self.warnings = []
+                self.operation_completed = False
                 try:
                     if self.action == 'install':
                         message = self.install(item, inv)
                     elif self.action == 'enable':
-                        blender_call(self.executable, 'enable', gui=True, module=item['module'])
+                        self.mutate('enable', gui=True, module=item['module'])
                         self.verify_enabled(item['module'])
                         message = 'Enabled and preferences saved'
                     else:
                         message = self.uninstall(item)
-                    self.result.emit(row, message)
+                    self.result.emit(row, self.with_warnings(message))
+                except StatusUnavailable as exc:
+                    prefix = 'Operation reported complete; saved state unverified: ' if self.operation_completed else 'Status unavailable: '
+                    self.result.emit(row, self.with_warnings(prefix + str(exc)))
+                    raise RuntimeError('Cannot refresh Blender status; batch stopped. Prior results are retained.\n' + str(exc)) from exc
                 except Exception as exc:
-                    self.result.emit(row, 'Failed: ' + str(exc))
+                    self.result.emit(row, self.with_warnings('Failed: ' + str(exc)))
                 try:
-                    inv = blender_call(self.executable, 'inventory')
+                    inv = self.inventory()
                 except Exception as exc:
                     raise RuntimeError('Cannot refresh Blender status; batch stopped: ' + str(exc)) from exc
             self.progress.emit(len(self.selected), len(self.selected), 'Batch complete; see per-item results.')
@@ -59,7 +102,7 @@ class Worker(QThread):
             self.failed.emit(str(exc))
 
     def verify_enabled(self, module):
-        inv = blender_call(self.executable, 'inventory')
+        inv = self.inventory()
         if module.startswith('bl_ext.'):
             _, repo, ident = module.split('.', 2)
             info = next(r for r in inv['repos'] if r['id'] == repo)['packages'].get(ident)
@@ -73,10 +116,12 @@ class Worker(QThread):
         if package.kind == 'Asset library':
             path, extracted = self.store.extract(package, self.destination, self.replace)
             try:
-                blender_call(self.executable, 'library-add', gui=True, path=path, name=Path(package.path).stem)
-                updated = blender_call(self.executable, 'inventory')
+                self.mutate('library-add', gui=True, path=path, name=Path(package.path).stem)
+                updated = self.inventory()
                 if not any(key(lib['path']) == key(path) for lib in updated['libraries']):
                     raise RuntimeError('Library registration was not saved')
+            except StatusUnavailable:
+                raise
             except Exception as exc:
                 raise RuntimeError('Files extracted at ' + path + '; library registration failed: ' + str(exc)) from exc
             return 'Extracted and registered' if extracted else 'Existing files registered; extraction skipped'
@@ -89,7 +134,9 @@ class Worker(QThread):
         if package.kind == 'Legacy':
             module = package.package_id
             if install:
-                blender_call(self.executable, 'legacy-install', path=package.path, module=module, replace=self.replace)
+                self.mutate('legacy-install', path=package.path, module=module, replace=self.replace)
+                if self.warnings and module not in self.inventory()['modules']:
+                    raise StatusUnavailable('Installation completion was reported, but the add-on was not found on recheck.')
         elif package.kind == 'Extension':
             existing = [r for r in inv['repos'] if package.package_id in r['packages']]
             choices = [r for r in inv['repos'] if r['source'] == 'USER' and r['enabled']]
@@ -101,17 +148,23 @@ class Worker(QThread):
                 code, out, err = process([self.executable, '--command', 'extension', 'install-file', '-r', repo['id'], package.path])
                 if code:
                     raise RuntimeError('Installation failed: ' + (out + err)[-4000:])
-                updated = blender_call(self.executable, 'inventory')
+                self.operation_completed = True
+                updated = self.inventory()
                 if status_for(package, updated, self.store) == 'Not installed':
                     raise RuntimeError('Installation failed: package was not found after command completed. ' + (out + err)[-4000:])
         else:
             raise RuntimeError('Unsupported archive')
         if self.enable:
             try:
-                blender_call(self.executable, 'enable', gui=True, module=module)
+                self.mutate('enable', gui=True, module=module)
                 self.verify_enabled(module)
+            except StatusUnavailable:
+                raise
             except Exception as exc:
-                raise RuntimeError('Installed, but enabling failed: ' + str(exc)) from exc
+                message = str(exc)
+                if module == 'MACHIN3tools' and "No module named 'bpy_types'" in message:
+                    message += '\nThis MACHIN3tools version is incompatible with this Blender version; install a compatible release.'
+                raise RuntimeError('Installed, but enabling failed: ' + message) from exc
             return 'Installed and enabled' if install else 'Enabled existing add-on; installation skipped'
         return 'Installed (enablement unchanged)' if install else 'Skipped: already installed'
 
@@ -124,15 +177,15 @@ class Worker(QThread):
                 if not record:
                     raise RuntimeError('Library is no longer app-managed')
                 self.store.validate(record)
-            blender_call(self.executable, 'library-remove', gui=True, path=item['path'])
-            inv = blender_call(self.executable, 'inventory')
+            self.mutate('library-remove', gui=True, path=item['path'])
+            inv = self.inventory()
             if any(key(lib['path']) == key(item['path']) for lib in inv['libraries']):
                 raise RuntimeError('Library removal was not saved')
             if delete:
                 self.store.delete(item['path'])
             return 'Library removed; files deleted' if delete else 'Library removed; files retained'
-        blender_call(self.executable, 'remove', gui=True, module=item['module'])
-        inv = blender_call(self.executable, 'inventory')
+        self.mutate('remove', gui=True, module=item['module'])
+        inv = self.inventory()
         if any(x.get('module') == item['module'] for x in installed_items(inv, self.store)):
             raise RuntimeError('Uninstall incomplete: item still appears in Blender')
         return 'Uninstalled'

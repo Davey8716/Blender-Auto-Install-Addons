@@ -3,9 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import LibraryStore
+from backend import BlenderResultUnknown, BlenderShutdownCrash, LibraryStore
 from scanner import Package
-from worker import Worker
+from worker import StatusUnavailable, Worker
 
 
 class WorkerTests(unittest.TestCase):
@@ -51,6 +51,58 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(results[0][1].startswith('Failed:'))
         self.assertEqual(results[1][1], 'Installed')
         self.assertEqual(call.call_args_list[0].args[1], 'backup')
+
+    @patch('worker.blender_call')
+    def test_background_crash_falls_back_to_interface(self, call):
+        call.side_effect = [BlenderShutdownCrash('inventory', self.inventory, 123, 'crashed'), self.inventory]
+        worker = Worker('refresh', 'blender.exe', self.store)
+        self.assertEqual(worker.inventory(), self.inventory)
+        self.assertEqual(call.call_args.kwargs, {'gui': True})
+
+    @patch('worker.blender_call')
+    def test_background_registration_failure_falls_back_to_interface(self, call):
+        inv = {'modules': {'sample': {'enabled': True, 'startup_error': 'GPU unavailable'}}, 'repos': []}
+        call.side_effect = [inv, self.inventory]
+        self.assertEqual(Worker('refresh', 'blender.exe', self.store).inventory(), self.inventory)
+        self.assertEqual(call.call_args.kwargs, {'gui': True})
+
+    @patch('worker.blender_call')
+    def test_completed_operation_with_shutdown_crash_is_verified_and_reported(self, call):
+        call.side_effect = BlenderShutdownCrash('enable', {'enabled': True}, 0xc0000005, 'access violation')
+        worker = Worker('install', 'blender.exe', self.store)
+        with patch.object(worker, 'verify_enabled'):
+            result = worker.install(self.package, self.inventory)
+        self.assertIn('Enabled existing', result)
+        self.assertIn('crashed during shutdown', worker.with_warnings(result))
+        self.assertTrue(worker.operation_completed)
+
+    @patch('worker.blender_call', side_effect=BlenderResultUnknown('no reply'))
+    def test_unknown_mutation_outcome_is_not_retried(self, call):
+        worker = Worker('install', 'blender.exe', self.store)
+        with self.assertRaisesRegex(StatusUnavailable, 'status is unknown'):
+            worker.install(self.package, self.inventory)
+        call.assert_called_once()
+
+    @patch('worker.require_closed')
+    @patch('worker.blender_call')
+    def test_unverified_result_stops_batch_and_keeps_prior_results(self, call, closed):
+        call.return_value = self.inventory
+        worker = Worker('install', 'blender.exe', self.store,
+                        selected=[(0, self.package), (1, self.package), (2, self.package)])
+        results, failures = [], []
+        worker.result.connect(lambda row, text: results.append((row, text)))
+        worker.failed.connect(failures.append)
+        def install(package, inv):
+            if results:
+                worker.operation_completed = True
+                raise StatusUnavailable('both checks failed')
+            return 'Installed'
+        with patch.object(worker, 'install', side_effect=install):
+            worker.run()
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0][1], 'Installed')
+        self.assertIn('saved state unverified', results[1][1])
+        self.assertIn('batch stopped', failures[0])
 
 
 if __name__ == '__main__':
