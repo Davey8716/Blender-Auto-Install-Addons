@@ -19,6 +19,13 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle('Blender Batch Add-on Installer')
         self.resize(1200, 820)
+        self.setStyleSheet('''
+            QPushButton { background-color: #2563a8; color: white; border: 1px solid #1e5088;
+                          border-radius: 4px; padding: 6px 14px; }
+            QPushButton:hover { background-color: #1e5088; }
+            QPushButton:pressed { background-color: #153d6b; }
+            QPushButton:disabled { background-color: #7894b2; color: #ffffff; border-color: #7894b2; }
+        ''')
         self.settings = QSettings('BlenderBatchInstaller', 'BlenderBatchInstaller')
         location = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         self.store = LibraryStore(location / 'libraries.json')
@@ -47,7 +54,7 @@ class Window(QMainWindow):
         self.path_row(install_layout, 'Asset destination', self.destination, lambda: self.pick_folder(self.destination))
         self.scan = QPushButton('Scan folder')
         self.scan.clicked.connect(self.start_scan)
-        install_layout.addWidget(self.scan)
+        install_layout.addWidget(self.scan, alignment=Qt.AlignmentFlag.AlignLeft)
         self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Archive'])
         install_layout.addWidget(self.table)
         controls = QHBoxLayout()
@@ -67,7 +74,7 @@ class Window(QMainWindow):
         installed_layout = QVBoxLayout(installed_page)
         self.refresh = QPushButton('Refresh installed items')
         self.refresh.clicked.connect(lambda: self.launch('refresh'))
-        installed_layout.addWidget(self.refresh)
+        installed_layout.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignLeft)
         self.installed_table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Installed path'])
         installed_layout.addWidget(self.installed_table)
         controls = QHBoxLayout()
