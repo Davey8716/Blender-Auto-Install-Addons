@@ -1,0 +1,32 @@
+# Blender Batch Add-on Installer
+
+Windows desktop app for scanning folders of Blender add-on ZIPs and installing selected packages.
+
+## Run
+
+Install Python 3.10 or later, then run:
+
+```powershell
+python -m pip install -r requirements.txt
+python main.py
+```
+
+In **Install from folder**, choose Blender and your ZIP parent folder, then scan. Select packages and install them. Existing add-ons are enabled without reinstalling when enabling is checked; replacement is off by default. Errors distinguish installation from enabling and include Blender's output in the results log.
+
+For asset ZIPs, choose a permanent **Asset destination**. The app extracts each library into its own folder and registers it in Blender's Asset Libraries. Identical ZIPs are treated as one library; select only one copy. Keep the destination in place after installation. `.blend` content appears in the Asset Browser only if its creator marked assets. Other content can still be opened or appended in Blender. Archives containing another ZIP must be unpacked manually.
+
+In **Installed items**, click **Refresh installed items** to list user-installed add-ons, extensions, and registered libraries without needing their source ZIPs. Select items to enable or uninstall. Blender's bundled add-ons are excluded. Uninstall asks you to review the selection first. Asset files are retained by default; the optional deletion checkbox applies only to asset folders extracted and recorded by this app. Source ZIPs are always retained.
+
+Close all instances of the selected Blender executable before changing anything. The app checks for running Blender processes on Windows and backs up an existing `userpref.blend` into the selected Blender configuration's `batch_installer_backups` folder before each batch. It starts hidden Blender interface processes for enabling and removal, supporting add-ons that require keyboard configuration. These processes exit after the operation; allow the batch to finish before opening Blender.
+
+The app uses Blender's user configuration and saves preferences when enabling add-ons. Only install add-ons you trust: enabling an add-on executes its code. Blender 5.2 is the primary target; older versions may not support extensions or the same command-line operations.
+
+Saved enablement and startup registration errors are reported separately. A background status check may fail to register an add-on that requires Blender's interface; consult the details and enable-operation log. Add-on import or compatibility errors cannot be repaired by the installer.
+
+## Verification
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Tests cover enabling already-installed add-ons without replacement, batch error handling, asset duplicate identities, path traversal rejection, destination collisions, and restrictions on file deletion. Blender 5.2 integration was checked with isolated user directories for legacy and extension installation, enabling, removal, asset-library registration/removal, and preference backups. Hard Ops 26.1.5 enabled successfully. The supplied MACHIN3tools 1.11.1 archive failed to import `bpy_types` in Blender 5.2 and is reported as an enabling failure.
