@@ -1,0 +1,13 @@
+"filename", "language", "Python", "pip requirements", "Markdown", "comment", "blank", "total"
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\README.md", "Markdown", 0, 0, 21, 0, 16, 37
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\app.py", "Python", 390, 0, 0, 1, 34, 425
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\backend.py", "Python", 181, 0, 0, 4, 31, 216
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\blender_helper.py", "Python", 145, 0, 0, 3, 18, 166
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\main.py", "Python", 3, 0, 0, 0, 3, 6
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\requirements.txt", "pip requirements", 0, 2, 0, 0, 1, 3
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\scanner.py", "Python", 71, 0, 0, 2, 8, 81
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\tests\test_blender_protocol.py", "Python", 33, 0, 0, 0, 10, 43
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\tests\test_libraries.py", "Python", 59, 0, 0, 0, 12, 71
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\tests\test_worker.py", "Python", 114, 0, 0, 0, 17, 131
+"c:\Users\davey\Desktop\Projects\Blender Auto Install Addons\worker.py", "Python", 201, 0, 0, 3, 17, 221
+"Total", "-", 1197, 2, 21, 13, 167, 1400

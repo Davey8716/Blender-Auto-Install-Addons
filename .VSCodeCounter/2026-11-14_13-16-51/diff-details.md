@@ -1,0 +1,15 @@
+# Diff Details
+
+Date : 2026-11-14 13:16:51
+
+Directory c:\\Users\\davey\\Desktop\\Projects\\Blender Auto Install Addons
+
+Total : 0 files,  0 codes, 0 comments, 0 blanks, all 0 lines
+
+[Summary](results.md) / [Details](details.md) / [Diff Summary](diff.md) / Diff Details
+
+## Files
+| filename | language | code | comment | blank | total |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+
+[Summary](results.md) / [Details](details.md) / [Diff Summary](diff.md) / Diff Details
