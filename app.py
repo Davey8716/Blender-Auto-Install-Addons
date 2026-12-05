@@ -102,16 +102,17 @@ class Window(QMainWindow):
         self.install.setMaximumWidth(130)
         self.install.clicked.connect(self.start_install)
         self.table.itemChanged.connect(self.update_install_control)
-        self.update_install_control()
         controls.addWidget(self.install)
         self.delete_files = QCheckBox('Also delete selected app-managed asset folders')
+        self.delete_files.setToolTip('Delete extracted asset-library folders when uninstalling. The original ZIPs are kept. Leave unchecked to keep the extracted files for faster reinstallation.')
         controls.addWidget(self.delete_files)
         self.uninstall = QPushButton('Uninstall selected')
         self.uninstall.clicked.connect(self.start_uninstall)
+        self.update_install_control()
         controls.addWidget(self.uninstall)
         self.cancel_uninstall = QPushButton('Cancel uninstall')
         self.cancel_uninstall.setEnabled(False)
-        self.cancel_uninstall.clicked.connect(self.request_cancel_uninstall)
+        self.cancel_uninstall.clicked.connect(self.request_cancel_operation)
         controls.addWidget(self.cancel_uninstall)
         controls.addStretch()
         install_layout.addLayout(controls)
@@ -206,10 +207,16 @@ class Window(QMainWindow):
 
     def update_install_control(self, *_):
         worker = getattr(self, 'worker', None)
-        self.install.setEnabled(not (worker and worker.isRunning()) and any(
-            self.table.item(row, 0) is not None
-            and self.checked(self.table, row)
-            for row in range(self.table.rowCount())
+        idle = not (worker and worker.isRunning())
+        selected = [row for row in range(self.table.rowCount())
+                    if self.table.item(row, 0) is not None and self.checked(self.table, row)]
+        self.install.setEnabled(idle and bool(selected))
+        self.uninstall.setEnabled(idle and any(
+            self.table.item(row, 3) is not None
+            and Window.raw_scan_status(self.table.item(row, 3).text()) in
+                ('Enabled (saved)', 'Enabled (saved); startup error', 'Installed, disabled',
+                 'Multiple installations', 'Library registered')
+            for row in selected
         ))
 
     def restore_inventory(self):
@@ -458,14 +465,15 @@ class Window(QMainWindow):
         self.worker.inventory_updated.connect(self.update_live_inventory)
         self.worker.warning.connect(self.log.appendPlainText)
         self.worker.finished.connect(self.worker_finished)
-        self.cancel_uninstall.setEnabled(action == 'uninstall')
+        self.cancel_uninstall.setText('Cancel install' if action == 'install' else 'Cancel uninstall')
+        self.cancel_uninstall.setEnabled(action in ('install', 'uninstall'))
         self.worker.start()
 
-    def request_cancel_uninstall(self):
-        if self.worker and self.worker.isRunning() and self.operation == 'uninstall':
+    def request_cancel_operation(self):
+        if self.worker and self.worker.isRunning() and self.operation in ('install', 'uninstall'):
             self.worker.requestInterruption()
             self.cancel_uninstall.setEnabled(False)
-            self.message.setText('Cancelling uninstall after the current item finishes…')
+            self.message.setText(f'Cancelling {self.operation} after the current item finishes…')
 
     def receive(self, result):
         self.pending = result
@@ -518,6 +526,7 @@ class Window(QMainWindow):
         for widget, enabled in self.busy_controls:
             widget.setEnabled(enabled)
         self.cancel_uninstall.setEnabled(False)
+        self.update_install_control()
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
         if self.error:
@@ -559,8 +568,8 @@ class Window(QMainWindow):
             self.log.appendPlainText('Could not save scanned items: ' + str(exc))
         self.update_install_control()
         if self.pending.get('cancelled'):
-            self.message.setText('Uninstall cancelled. Completed changes remain in place; see the results log.')
-            self.log.appendPlainText('Uninstall cancelled. Completed changes remain in place.')
+            self.message.setText(f'{self.operation.title()} cancelled. Completed changes remain in place; see the results log.')
+            self.log.appendPlainText(f'{self.operation.title()} cancelled. Completed changes remain in place.')
         else:
             self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
 

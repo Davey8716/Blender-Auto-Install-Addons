@@ -133,7 +133,7 @@ class Worker(QThread):
                 self.completed.emit({'inventory': inv})
                 return
             for number, (row, item) in enumerate(self.selected, 1):
-                if self.action == 'uninstall' and self.isInterruptionRequested():
+                if self.action in ('install', 'uninstall') and self.isInterruptionRequested():
                     self.completed.emit({'inventory': inv, 'cancelled': True})
                     return
                 name = item.name if self.action == 'install' else item['name']

@@ -27,6 +27,7 @@ class InstallControlsTests(unittest.TestCase):
         self.controls = Controls()
         self.controls.table = Window.make_table(['Select', 'Name', 'Type', 'Status', 'Details', 'Source'])
         self.controls.install = QPushButton()
+        self.controls.uninstall = QPushButton()
         self.controls.table.itemChanged.connect(self.controls.update_install_control)
         self.controls.update_install_control()
 
@@ -69,6 +70,7 @@ class InstallControlsTests(unittest.TestCase):
         Window.put_row(table, 0, ['Installed', 'Legacy', 'Installed, disabled', '', ''], checked=True)
         Window.put_row(table, 1, ['New', 'Legacy', 'Not installed', '', ''])
         self.assertTrue(button.isEnabled())
+        self.assertTrue(self.controls.uninstall.isEnabled())
         table.item(1, 0).setCheckState(Qt.CheckState.Checked)
         self.assertTrue(button.isEnabled())
         table.item(1, 3).setText('Enabled (saved)')
@@ -77,11 +79,31 @@ class InstallControlsTests(unittest.TestCase):
         self.assertTrue(button.isEnabled())
         Window.select_all(table, False)
         self.assertFalse(button.isEnabled())
+        self.assertFalse(self.controls.uninstall.isEnabled())
         Window.select_all(table, True)
         self.assertTrue(button.isEnabled())
         table.setRowCount(0)
         self.controls.update_install_control()
         self.assertFalse(button.isEnabled())
+
+    def test_uninstall_control_tracks_installed_selection(self):
+        table = self.controls.table
+        table.setRowCount(1)
+        Window.put_row(table, 0, ['Sample', 'Legacy', 'Not installed', '', ''], checked=True)
+        self.assertFalse(self.controls.uninstall.isEnabled())
+        table.item(0, 3).setText('Same add-on installed; enabled')
+        self.assertTrue(self.controls.uninstall.isEnabled())
+        table.item(0, 3).setText('Library folder missing')
+        self.assertFalse(self.controls.uninstall.isEnabled())
+
+    def test_cancel_install_requests_interruption(self):
+        view = Mock()
+        view.worker.isRunning.return_value = True
+        view.operation = 'install'
+        Window.request_cancel_operation(view)
+        view.worker.requestInterruption.assert_called_once()
+        view.cancel_uninstall.setEnabled.assert_called_once_with(False)
+        view.message.setText.assert_called_once_with('Cancelling install after the current item finishes…')
 
     def test_installed_status_color_updates(self):
         table = self.controls.table

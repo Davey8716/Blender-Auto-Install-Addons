@@ -133,6 +133,23 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(completed[0]['cancelled'])
         self.assertEqual(completed[0]['inventory'], inv)
 
+    @patch('worker.require_closed')
+    @patch('worker.blender_call')
+    def test_cancel_install_stops_between_items(self, call, closed):
+        worker = Worker('install', 'blender.exe', self.store,
+                        selected=[(0, self.package), (1, self.package)])
+        completed, results = [], []
+        worker.completed.connect(completed.append)
+        worker.result.connect(lambda row, text: results.append((row, text)))
+        with patch.object(worker, 'inventory', return_value=self.inventory), \
+             patch.object(worker, 'install', return_value='Installed') as install, \
+             patch.object(worker, 'isInterruptionRequested', side_effect=[False, True]):
+            worker.run()
+        install.assert_called_once()
+        self.assertEqual(results, [(0, 'Installed')])
+        self.assertTrue(completed[0]['cancelled'])
+        self.assertEqual(completed[0]['inventory'], self.inventory)
+
     @patch('worker.blender_call')
     def test_completed_inventory_survives_shutdown_crash(self, call):
         call.side_effect = BlenderShutdownCrash('inventory', self.inventory, 123, 'crashed')
