@@ -1,5 +1,6 @@
 """Inspect archives without importing their code or extracting their contents."""
 import ast
+import os
 import re
 import zipfile
 from dataclasses import dataclass
@@ -76,5 +77,62 @@ def inspect_archive(path):
     return package
 
 
+def inspect_python(path, directory=False):
+    source = Path(path)
+    entry = source / '__init__.py' if directory else source
+    ident = source.name if directory else source.stem
+    try:
+        tree = ast.parse(entry.read_bytes(), filename=str(entry))
+        metadata = None
+        has_metadata = False
+        functions = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions.add(node.name)
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(t, ast.Name) and t.id == 'bl_info' for t in targets):
+                    has_metadata = True
+                    try:
+                        metadata = ast.literal_eval(node.value)
+                    except (ValueError, TypeError, SyntaxError):
+                        pass
+        if not has_metadata:
+            return None
+        package = Package(str(source), source.name)
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', ident):
+            package.detail = 'Invalid add-on module name'
+        elif not isinstance(metadata, dict) or not {'register', 'unregister'} <= functions:
+            package.detail = 'Could not identify add-on metadata and register/unregister functions'
+        else:
+            package.name = str(metadata.get('name', ident))
+            package.kind, package.package_id = 'Legacy', ident
+            package.detail = 'Unpacked add-on folder' if directory else 'Standalone Python add-on'
+        return package
+    except (OSError, SyntaxError, UnicodeError, ValueError):
+        return None
+
+
 def scan_folder(folder):
-    return [inspect_archive(path) for path in sorted(Path(folder).rglob('*')) if path.is_file() and path.suffix.lower() == '.zip']
+    packages = []
+    for root, directories, files in os.walk(folder, followlinks=False):
+        directories[:] = sorted(name for name in directories if not (Path(root) / name).is_symlink())
+        files.sort()
+        path = Path(root)
+        if '__init__.py' in files:
+            package = inspect_python(path, directory=True)
+            if package:
+                packages.append(package)
+                directories[:] = []
+                continue
+        for name in files:
+            source = path / name
+            if source.is_symlink():
+                continue
+            if source.suffix.lower() == '.zip':
+                packages.append(inspect_archive(source))
+            elif source.suffix.lower() == '.py' and name != '__init__.py':
+                package = inspect_python(source)
+                if package:
+                    packages.append(package)
+    return packages

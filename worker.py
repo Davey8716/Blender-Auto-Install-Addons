@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import zipfile
+import os
 
 from PySide6.QtCore import QThread, Signal
 
@@ -28,6 +29,20 @@ def standalone_addon_archive(path, module, destination):
         with zipfile.ZipFile(destination, 'w') as staged:
             staged.writestr(addon, source.read(addon))
     return True
+
+
+def stage_addon_folder(source, destination):
+    """Package an unpacked add-on with its top-level module directory intact."""
+    source = Path(source)
+    with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for root, directories, files in os.walk(source, followlinks=False):
+            directories.sort()
+            for name in directories + files:
+                if (Path(root) / name).is_symlink():
+                    raise RuntimeError('Add-on folders containing symbolic links cannot be installed')
+            for name in sorted(files):
+                path = Path(root) / name
+                archive.write(path, str(Path(source.name) / path.relative_to(source)))
 
 
 class Worker(QThread):
@@ -162,7 +177,14 @@ class Worker(QThread):
             if install:
                 with tempfile.TemporaryDirectory(prefix='blender-addon-') as directory:
                     staged = str(Path(directory) / 'addon.zip')
-                    path = staged if standalone_addon_archive(package.path, module, staged) else package.path
+                    source = Path(package.path)
+                    if source.is_dir():
+                        stage_addon_folder(source, staged)
+                        path = staged
+                    elif source.suffix.lower() == '.py':
+                        path = package.path
+                    else:
+                        path = staged if standalone_addon_archive(package.path, module, staged) else package.path
                     self.mutate('legacy-install', path=path, module=module, replace=self.replace)
                 if self.warnings and module not in self.inventory()['modules']:
                     raise StatusUnavailable('Installation completion was reported, but the add-on was not found on recheck.')

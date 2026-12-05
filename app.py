@@ -76,12 +76,12 @@ class Window(QMainWindow):
         install_layout = QVBoxLayout(install_page)
         self.folder = QLineEdit(self.settings.value('folder', ''))
         self.destination = QLineEdit(self.settings.value('destination', ''))
-        self.path_row(install_layout, 'ZIP parent folder', self.folder, lambda: self.pick_folder(self.folder))
+        self.path_row(install_layout, 'Add-on folder', self.folder, lambda: self.pick_folder(self.folder))
         self.path_row(install_layout, 'Asset destination', self.destination, lambda: self.pick_folder(self.destination))
         self.scan = QPushButton('Scan folder')
         self.scan.clicked.connect(self.start_scan)
         install_layout.addWidget(self.scan, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Archive'])
+        self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Source'])
         install_layout.addWidget(self.table)
         controls = QHBoxLayout()
         self.selection_buttons(controls, self.table)
@@ -300,13 +300,13 @@ class Window(QMainWindow):
 
     def start_scan(self):
         if not self.folder.text().strip() or not Path(self.folder.text()).is_dir():
-            self.warn('Choose an existing ZIP parent folder.')
+            self.warn('Choose an existing add-on parent folder.')
             return
         self.launch('scan', folder=self.folder.text())
 
     def start_install(self):
         if self.scan_target != (self.blender.text(), self.folder.text()):
-            self.warn('Scan again after changing Blender or the ZIP parent folder.')
+            self.warn('Scan again after changing Blender or the add-on parent folder.')
             return
         selected = [(i, p) for i, p in enumerate(self.packages) if self.checked(self.table, i)]
         if not selected:
@@ -314,7 +314,7 @@ class Window(QMainWindow):
             return
         counts = Counter((p.kind, p.package_id) for _, p in selected)
         if any(count > 1 for count in counts.values()):
-            self.warn('Select one archive per add-on or asset-library identity. Identical asset ZIPs count as one library.')
+            self.warn('Select one source per add-on or asset-library identity. Identical asset ZIPs count as one library.')
             return
         if any(p.kind == 'Asset library' for _, p in selected) and not self.destination.text().strip():
             self.warn('Choose a permanent asset destination folder first.')

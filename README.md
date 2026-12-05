@@ -1,6 +1,6 @@
 # Blender Batch Add-on Installer
 
-Windows desktop app for scanning folders of Blender add-on ZIPs and installing selected packages.
+Windows desktop app for scanning Blender add-on archives and unpacked legacy add-ons, and installing selected packages.
 
 ## Run
 
@@ -11,7 +11,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-Choose a Blender executable from the drop-down. Installations in the standard Windows Blender Foundation folder are listed automatically; use **Browse** or type a path for other installations. Browsed and used executables are remembered. In **Install from folder**, choose your ZIP parent folder, then scan. Select packages and install them. Existing add-ons are enabled without reinstalling when enabling is checked; replacement is off by default. Errors distinguish installation from enabling and include Blender's output in the results log.
+Choose a Blender executable from the drop-down. Installations in the standard Windows Blender Foundation folder are listed automatically; use **Browse** or type a path for other installations. Browsed and used executables are remembered. In **Install from folder**, choose the parent folder, then scan. The app finds ZIP archives, standalone legacy `.py` add-ons, and unpacked legacy add-on folders with an `__init__.py` entry point. Python entry points must have literal `bl_info` metadata and top-level `register` and `unregister` functions; unsupported layouts need manual installation. Select packages and install them. Existing add-ons are enabled without reinstalling when enabling is checked; replacement is off by default. Errors distinguish installation from enabling and include Blender's output in the results log.
 
 For asset ZIPs, choose a permanent **Asset destination**. The app extracts each library into its own folder and registers it in Blender's Asset Libraries. Identical ZIPs are treated as one library; select only one copy. Keep the destination in place after installation. `.blend` content appears in the Asset Browser only if its creator marked assets. Other content can still be opened or appended in Blender. Archives containing another ZIP must be unpacked manually.
 
