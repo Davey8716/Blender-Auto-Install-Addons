@@ -6,6 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem, QTabWidget,
@@ -274,6 +275,13 @@ class Window(QMainWindow):
                 item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
 
     @staticmethod
+    def set_result_text(item, text):
+        item.setText(text.splitlines()[0] if text else '')
+        item.setToolTip(text)
+        failed = text.startswith(('Failed:', 'Status unavailable:', 'Operation reported complete; saved state unverified:'))
+        item.setForeground(QBrush(QColor('#c62828')) if failed or 'startup error' in text.lower() else QBrush())
+
+    @staticmethod
     def put_row(table, row, values, selectable=True, checked=False):
         check = QTableWidgetItem()
         check.setFlags(Qt.ItemFlag.ItemIsEnabled | (Qt.ItemFlag.ItemIsUserCheckable if selectable else Qt.ItemFlag.NoItemFlags))
@@ -282,6 +290,8 @@ class Window(QMainWindow):
         for col, value in enumerate(values, 1):
             item = QTableWidgetItem(str(value))
             item.setToolTip(str(value))
+            if col in (3, 4):
+                Window.set_result_text(item, str(value))
             table.setItem(row, col, item)
 
     def pick_blender(self):
@@ -381,6 +391,7 @@ class Window(QMainWindow):
         self.operation_folder = self.folder.text()
         self.operation_selected = kwargs.get('selected', [])
         self.pending, self.error = None, None
+        self.operation_results = {}
         self.inputs.setEnabled(False)
         self.refresh.setEnabled(False)
         self.tabs.setEnabled(False)
@@ -405,9 +416,9 @@ class Window(QMainWindow):
         self.message.setText(text)
 
     def show_result(self, row, text):
+        self.operation_results[row] = text
         table = self.table if self.operation == 'install' else self.installed_table
-        table.item(row, 4).setText(text.splitlines()[0])
-        table.item(row, 4).setToolTip(text)
+        self.set_result_text(table.item(row, 4), text)
         name = next((p.name if self.operation == 'install' else p['name'] for i, p in self.operation_selected if i == row), '')
         self.log.appendPlainText(name + ': ' + text + '\n')
 
@@ -439,10 +450,18 @@ class Window(QMainWindow):
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)
-                self.table.item(row, 3).setText(status)
+                self.set_result_text(self.table.item(row, 3), status)
                 self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)
         self.render_installed()
+        if self.operation in ('enable', 'uninstall'):
+            for row, original in self.operation_selected:
+                result = self.operation_results.get(row)
+                if result:
+                    for index, item in enumerate(self.items):
+                        if (item['kind'], item['module'], key(item['path'])) == (original['kind'], original['module'], key(original['path'])):
+                            self.set_result_text(self.installed_table.item(index, 4), result)
+                            break
         try:
             try:
                 cached = self.inventory_store.load()
