@@ -94,7 +94,8 @@ class Window(QMainWindow):
         self.selection_buttons(controls, self.table)
         self.enable = QCheckBox('Enable after installation')
         self.enable.setChecked(True)
-        self.replace = QCheckBox('Replace installed items')
+        self.replace = QCheckBox('Replace existing add-ons')
+        self.replace.setToolTip('Install the selected version even if an add-on with the same ID is already installed. Also re-extract matching asset libraries.')
         controls.addWidget(self.enable)
         controls.addWidget(self.replace)
         self.install = QPushButton('Install selected')
@@ -242,8 +243,9 @@ class Window(QMainWindow):
             self.table.setRowCount(len(rows))
             counts = Counter((p.kind, p.package_id) for p in packages if p.package_id)
             for index, (package, row) in enumerate(zip(packages, rows)):
-                date = self.install_dates.display(self.blender.text(), package, row['status'])
-                self.put_row(self.table, index, [package.name, package.kind, row['status'], row.get('last_result', ''), package.path, date], bool(package.package_id), self.is_installed_status(row['status']))
+                status = self.raw_scan_status(row['status'])
+                date = self.install_dates.display(self.blender.text(), package, status)
+                self.put_row(self.table, index, [package.name, package.kind, self.scan_status(package, status), row.get('last_result', ''), package.path, date], bool(package.package_id), self.is_installed_status(status))
                 self.set_package_tooltip(index, package, counts)
             self.update_install_control()
             return True
@@ -253,7 +255,7 @@ class Window(QMainWindow):
     def save_scan(self):
         if not self.scan_target:
             return
-        rows = [{'package': asdict(package), 'status': self.table.item(row, 3).text(),
+        rows = [{'package': asdict(package), 'status': self.raw_scan_status(self.table.item(row, 3).text()),
                  'last_result': self.table.item(row, 4).toolTip()} for row, package in enumerate(self.packages)]
         try:
             data = self.scan_store.load()
@@ -268,7 +270,26 @@ class Window(QMainWindow):
         self.scan_store.save({'snapshots': snapshots})
 
     @staticmethod
+    def scan_status(package, status):
+        if package.kind in ('Legacy', 'Extension'):
+            labels = {'Enabled (saved)': 'Same add-on installed; enabled',
+                      'Enabled (saved); startup error': 'Same add-on installed; startup error',
+                      'Installed, disabled': 'Same add-on installed; disabled',
+                      'Multiple installations': 'Same add-on installed in multiple repositories'}
+            return labels.get(status, status)
+        return status
+
+    @staticmethod
+    def raw_scan_status(status):
+        labels = {'Same add-on installed; enabled': 'Enabled (saved)',
+                  'Same add-on installed; startup error': 'Enabled (saved); startup error',
+                  'Same add-on installed; disabled': 'Installed, disabled',
+                  'Same add-on installed in multiple repositories': 'Multiple installations'}
+        return labels.get(status, status)
+
+    @staticmethod
     def is_installed_status(status):
+        status = Window.raw_scan_status(status)
         return status in ('Enabled (saved)', 'Enabled (saved); startup error',
                           'Installed, disabled', 'Multiple installations',
                           'Library registered', 'Library folder missing')
@@ -295,7 +316,7 @@ class Window(QMainWindow):
         failed = text.startswith(('Failed:', 'Status unavailable:', 'Operation reported complete; saved state unverified:'))
         if failed or 'startup error' in text.lower():
             color = QBrush(QColor('#c62828'))
-        elif is_status and text in ('Installed, disabled', 'Multiple installations', 'Library folder missing'):
+        elif is_status and Window.raw_scan_status(text) in ('Installed, disabled', 'Multiple installations', 'Library folder missing'):
             color = QBrush(QColor('#b36b00'))
         elif is_status and (Window.is_installed_status(text) or text == 'Registered'):
             color = QBrush(QColor('#218838'))
@@ -475,7 +496,7 @@ class Window(QMainWindow):
             return
         for row, package in enumerate(self.packages):
             status = status_for(package, inv, self.store)
-            self.set_result_text(self.table.item(row, 3), status, is_status=True)
+            self.set_result_text(self.table.item(row, 3), Window.scan_status(package, status), is_status=True)
             self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
             self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
 
@@ -522,12 +543,12 @@ class Window(QMainWindow):
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)
                 date = self.install_dates.display(self.operation_executable, package, status)
-                self.put_row(self.table, row, [package.name, package.kind, status, '', package.path, date], bool(package.package_id), self.is_installed_status(status))
+                self.put_row(self.table, row, [package.name, package.kind, Window.scan_status(package, status), '', package.path, date], bool(package.package_id), self.is_installed_status(status))
                 self.set_package_tooltip(row, package, counts)
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)
-                self.set_result_text(self.table.item(row, 3), status, is_status=True)
+                self.set_result_text(self.table.item(row, 3), Window.scan_status(package, status), is_status=True)
                 self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
                 self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)

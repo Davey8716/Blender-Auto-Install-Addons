@@ -118,7 +118,7 @@ class InstallControlsTests(unittest.TestCase):
         Window.show_item_started(view, 0, 'install')
         Window.update_live_inventory(view, inv)
         for row in range(2):
-            self.assertEqual(view.table.item(row, 3).text(), 'Enabled (saved)')
+            self.assertEqual(view.table.item(row, 3).text(), 'Same add-on installed; enabled')
             self.assertEqual(view.table.item(row, 6).text(), 'today')
             self.assertEqual(view.table.item(row, 0).checkState(), Qt.CheckState.Checked)
         self.assertEqual(view.table.item(0, 4).text(), 'Installing…')
