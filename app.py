@@ -93,6 +93,8 @@ class Window(QMainWindow):
         controls.addWidget(self.replace)
         self.install = QPushButton('Install selected')
         self.install.clicked.connect(self.start_install)
+        self.table.itemChanged.connect(self.update_install_control)
+        self.update_install_control()
         controls.addWidget(self.install)
         install_layout.addLayout(controls)
         install_layout.addWidget(QLabel('Asset files must contain marked assets to appear in Blender’s Asset Browser.'))
@@ -191,6 +193,15 @@ class Window(QMainWindow):
                        self.uninstall, *self.installed_selection_buttons]:
             widget.setEnabled(enabled)
 
+    def update_install_control(self, *_):
+        self.install.setEnabled(any(
+            self.table.item(row, 0) is not None
+            and self.table.item(row, 3) is not None
+            and self.checked(self.table, row)
+            and not self.is_installed_status(self.table.item(row, 3).text())
+            for row in range(self.table.rowCount())
+        ))
+
     def restore_inventory(self):
         self.items = []
         self.inventory_target = None
@@ -233,6 +244,7 @@ class Window(QMainWindow):
             self.table.setRowCount(len(rows))
             for index, (package, row) in enumerate(zip(packages, rows)):
                 self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path], bool(package.package_id), self.is_installed_status(row['status']))
+            self.update_install_control()
             return True
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return False
@@ -265,6 +277,7 @@ class Window(QMainWindow):
             self.scan_target = None
             self.packages = []
             self.table.setRowCount(0)
+            self.update_install_control()
             self.message.setText('Scan the folder for the selected Blender version.')
 
     @staticmethod
@@ -478,6 +491,7 @@ class Window(QMainWindow):
         except OSError as exc:
             self.log.appendPlainText('Could not save scanned items: ' + str(exc))
         self.update_installed_controls()
+        self.update_install_control()
         self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
 
     def closeEvent(self, event):
