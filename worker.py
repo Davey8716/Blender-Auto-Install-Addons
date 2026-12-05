@@ -123,7 +123,10 @@ class Worker(QThread):
             self.progress.emit(0, 0, 'Reading Blender configuration…')
             if self.action not in ('scan', 'refresh'):
                 require_closed(self.executable)
-                blender_call(self.executable, 'backup')
+                try:
+                    blender_call(self.executable, 'backup')
+                except BlenderShutdownCrash as exc:
+                    self.warning.emit('Backup completed, but Blender exited abnormally during shutdown: ' + str(exc))
             inv = self.inventory()
             if self.action == 'scan':
                 packages = scan_folder(self.folder)
@@ -161,7 +164,6 @@ class Worker(QThread):
                 except StatusUnavailable as exc:
                     prefix = 'Operation reported complete; saved state unverified: ' if self.operation_completed else 'Status unavailable: '
                     self.result.emit(row, self.with_warnings(prefix + str(exc)))
-                    raise RuntimeError('Cannot refresh Blender status; batch stopped. Prior results are retained.\n' + str(exc)) from exc
                 except Exception as exc:
                     self.result.emit(row, self.with_warnings('Failed: ' + str(exc)))
                 try:

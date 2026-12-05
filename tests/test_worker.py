@@ -193,7 +193,7 @@ class WorkerTests(unittest.TestCase):
 
     @patch('worker.require_closed')
     @patch('worker.blender_call')
-    def test_unverified_result_stops_batch_and_keeps_prior_results(self, call, closed):
+    def test_unverified_result_continues_after_inventory_recovers(self, call, closed):
         call.return_value = self.inventory
         worker = Worker('install', 'blender.exe', self.store,
                         selected=[(0, self.package), (1, self.package), (2, self.package)])
@@ -201,16 +201,31 @@ class WorkerTests(unittest.TestCase):
         worker.result.connect(lambda row, text: results.append((row, text)))
         worker.failed.connect(failures.append)
         def install(package, inv):
-            if results:
+            if len(results) == 1:
                 worker.operation_completed = True
                 raise StatusUnavailable('both checks failed')
             return 'Installed'
         with patch.object(worker, 'install', side_effect=install):
             worker.run()
-        self.assertEqual(len(results), 2)
+        self.assertEqual(len(results), 3)
         self.assertEqual(results[0][1], 'Installed')
         self.assertIn('saved state unverified', results[1][1])
-        self.assertIn('batch stopped', failures[0])
+        self.assertEqual(results[2][1], 'Installed')
+        self.assertEqual(failures, [])
+
+    @patch('worker.require_closed')
+    @patch('worker.blender_call')
+    def test_backup_shutdown_crash_does_not_stop_batch(self, call, closed):
+        call.side_effect = BlenderShutdownCrash('backup', {}, 0xc0000005, 'crashed')
+        worker = Worker('install', 'blender.exe', self.store, selected=[(0, self.package)])
+        warnings, results = [], []
+        worker.warning.connect(warnings.append)
+        worker.result.connect(lambda row, text: results.append(text))
+        with patch.object(worker, 'inventory', return_value=self.inventory), \
+             patch.object(worker, 'install', return_value='Installed'):
+            worker.run()
+        self.assertIn('Backup completed', warnings[0])
+        self.assertEqual(results, ['Installed'])
 
 
 if __name__ == '__main__':
