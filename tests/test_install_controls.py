@@ -7,6 +7,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton, QComboBox
+from PySide6.QtTest import QTest
 from unittest.mock import Mock
 
 from app import Window
@@ -85,6 +86,28 @@ class InstallControlsTests(unittest.TestCase):
         table.setRowCount(0)
         self.controls.update_install_control()
         self.assertFalse(button.isEnabled())
+
+    def test_drag_checks_and_unchecks_rows_without_toggling_again(self):
+        table = self.controls.table
+        table.setRowCount(4)
+        for row in range(4):
+            Window.put_row(table, row, ['Sample', 'Legacy', 'Not installed', '', ''], selectable=row != 2)
+        table.resize(600, 300)
+        table.show()
+        self.app.processEvents()
+        points = [table.visualItemRect(table.item(row, 0)).center() for row in range(4)]
+        QTest.mousePress(table.viewport(), Qt.MouseButton.LeftButton, pos=points[0])
+        QTest.mouseMove(table.viewport(), points[3])
+        QTest.mouseMove(table.viewport(), points[1])
+        QTest.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=points[1])
+        self.assertEqual([Window.checked(table, row) for row in range(4)], [True, True, False, True])
+        QTest.mousePress(table.viewport(), Qt.MouseButton.LeftButton, pos=points[3])
+        QTest.mouseMove(table.viewport(), points[0])
+        QTest.mouseRelease(table.viewport(), Qt.MouseButton.LeftButton, pos=points[0])
+        self.assertEqual([Window.checked(table, row) for row in range(4)], [False] * 4)
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=points[1])
+        self.assertTrue(Window.checked(table, 1))
+        table.close()
 
     def test_uninstall_control_tracks_installed_selection(self):
         table = self.controls.table

@@ -25,6 +25,53 @@ class BlenderComboBox(QComboBox):
         super().showPopup()
 
 
+class SelectionTable(QTableWidget):
+    """Paint one selection state down the checkbox column with the mouse."""
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.drag_check_state = None
+        self.drag_row = None
+
+    def set_row_checked(self, row, state):
+        item = self.item(row, 0)
+        if item and item.flags() & Qt.ItemFlag.ItemIsEnabled and item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+            item.setCheckState(state)
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        item = self.item(index.row(), 0) if index.isValid() and index.column() == 0 else None
+        if (event.button() == Qt.MouseButton.LeftButton and item
+                and item.flags() & Qt.ItemFlag.ItemIsEnabled
+                and item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            self.drag_check_state = (Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked
+                                     else Qt.CheckState.Checked)
+            self.drag_row = index.row()
+            self.set_row_checked(self.drag_row, self.drag_check_state)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_check_state is not None:
+            index = self.indexAt(event.position().toPoint())
+            if index.isValid() and index.column() == 0:
+                row = index.row()
+                for current in range(min(self.drag_row, row), max(self.drag_row, row) + 1):
+                    self.set_row_checked(current, self.drag_check_state)
+                self.drag_row = row
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.drag_check_state is not None:
+            self.drag_check_state = None
+            self.drag_row = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -190,7 +237,7 @@ class Window(QMainWindow):
 
     @staticmethod
     def make_table(headers):
-        table = QTableWidget(0, len(headers))
+        table = SelectionTable(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
