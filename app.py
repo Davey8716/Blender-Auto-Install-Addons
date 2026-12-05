@@ -58,9 +58,6 @@ class Window(QMainWindow):
         self.blender = self.blender_choices.lineEdit()
         self.path_row(inputs, 'Blender executable', self.blender_choices, self.pick_blender)
         layout.addWidget(self.inputs)
-        self.refresh = QPushButton('Refresh installed items')
-        self.refresh.clicked.connect(lambda: self.launch('refresh'))
-        layout.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignLeft)
         self.tabs = QTabWidget()
         content = QHBoxLayout()
         content.addWidget(self.tabs, 1)
@@ -92,10 +89,12 @@ class Window(QMainWindow):
         controls.addWidget(self.enable)
         controls.addWidget(self.replace)
         self.install = QPushButton('Install selected')
+        self.install.setMaximumWidth(130)
         self.install.clicked.connect(self.start_install)
         self.table.itemChanged.connect(self.update_install_control)
         self.update_install_control()
         controls.addWidget(self.install)
+        controls.addStretch()
         install_layout.addLayout(controls)
         install_layout.addWidget(QLabel('Asset files must contain marked assets to appear in Blender’s Asset Browser.'))
         self.tabs.addTab(install_page, 'Install from folder')
@@ -123,7 +122,7 @@ class Window(QMainWindow):
         self.blender.textChanged.connect(self.change_scan_target)
         self.update_installed_controls()
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
-        self.message = QLabel('Choose Blender, then scan archives or refresh installed items.')
+        self.message = QLabel('Choose Blender and an add-on folder, then scan the folder.')
         layout.addWidget(self.message)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1)
@@ -158,7 +157,7 @@ class Window(QMainWindow):
         caption = QLabel(label)
         caption.setFixedWidth(120)
         row.addWidget(caption)
-        field.setFixedWidth(600)
+        field.setFixedWidth(400)
         row.addWidget(field)
         button = QPushButton('Browse…')
         button.clicked.connect(callback)
@@ -181,6 +180,7 @@ class Window(QMainWindow):
         buttons = []
         for label, checked in [('Select all', True), ('Clear', False)]:
             button = QPushButton(label)
+            button.setMaximumWidth(100)
             button.clicked.connect(lambda _=False, t=table, c=checked: self.select_all(t, c))
             layout.addWidget(button)
             buttons.append(button)
@@ -217,7 +217,7 @@ class Window(QMainWindow):
         self.render_installed()
         self.update_installed_controls()
         if self.items:
-            self.message.setText('Showing saved installed items. Refresh to check for changes made in Blender.')
+            self.message.setText('Showing saved installed items. Scan the folder to check for changes made in Blender.')
 
     def render_installed(self):
         self.installed_table.setRowCount(len(self.items))
@@ -351,7 +351,7 @@ class Window(QMainWindow):
 
     def selected_installed(self):
         if self.inventory_target != self.blender.text():
-            self.warn('Refresh installed items after changing Blender.')
+            self.warn('Scan the folder after changing Blender.')
             return []
         selected = [(i, item) for i, item in enumerate(self.items) if self.checked(self.installed_table, i)]
         if not selected:
@@ -406,7 +406,6 @@ class Window(QMainWindow):
         self.pending, self.error = None, None
         self.operation_results = {}
         self.inputs.setEnabled(False)
-        self.refresh.setEnabled(False)
         self.tabs.setEnabled(False)
         self.worker = Worker(action, self.blender.text(), self.store, **kwargs)
         self.worker.completed.connect(self.receive)
@@ -437,7 +436,6 @@ class Window(QMainWindow):
 
     def worker_finished(self):
         self.inputs.setEnabled(True)
-        self.refresh.setEnabled(True)
         self.tabs.setEnabled(True)
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
