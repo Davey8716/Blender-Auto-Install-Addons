@@ -74,9 +74,7 @@ class Window(QMainWindow):
         install_page = QWidget()
         install_layout = QVBoxLayout(install_page)
         self.folder = QLineEdit(self.settings.value('folder', ''))
-        self.destination = QLineEdit(self.settings.value('destination', ''))
-        self.path_row(install_layout, 'Add-on folder', self.folder, lambda: self.pick_folder(self.folder))
-        self.path_row(install_layout, 'Asset destination', self.destination, lambda: self.pick_folder(self.destination))
+        self.path_row(install_layout, 'Add-on and asset library folder', self.folder, lambda: self.pick_folder(self.folder))
         self.scan = QPushButton('Scan folder')
         self.scan.clicked.connect(self.start_scan)
         install_layout.addWidget(self.scan, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -115,7 +113,7 @@ class Window(QMainWindow):
         self.blender.textChanged.connect(self.restore_inventory)
         self.blender.textChanged.connect(self.change_scan_target)
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
-        self.message = QLabel('Choose Blender and an add-on folder, then scan the folder.')
+        self.message = QLabel('Choose Blender and an add-on and asset library folder, then scan it.')
         layout.addWidget(self.message)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1)
@@ -315,13 +313,13 @@ class Window(QMainWindow):
 
     def start_scan(self):
         if not self.folder.text().strip() or not Path(self.folder.text()).is_dir():
-            self.warn('Choose an existing add-on parent folder.')
+            self.warn('Choose an existing add-on and asset library folder.')
             return
         self.launch('scan', folder=self.folder.text())
 
     def start_install(self):
         if self.scan_target != (self.blender.text(), self.folder.text()):
-            self.warn('Scan again after changing Blender or the add-on parent folder.')
+            self.warn('Scan again after changing Blender or the add-on and asset library folder.')
             return
         selected = [(i, p) for i, p in enumerate(self.packages) if self.checked(self.table, i)]
         if not selected:
@@ -331,11 +329,8 @@ class Window(QMainWindow):
         if any(count > 1 for count in counts.values()):
             self.warn('Select one source per add-on or asset-library identity. Identical asset ZIPs count as one library.')
             return
-        if any(p.kind == 'Asset library' for _, p in selected) and not self.destination.text().strip():
-            self.warn('Choose a permanent asset destination folder first.')
-            return
         self.launch('install', selected=selected, enable=self.enable.isChecked(),
-                    replace=self.replace.isChecked(), destination=self.destination.text())
+                    replace=self.replace.isChecked(), destination=self.folder.text())
 
     @staticmethod
     def checked(table, row):
@@ -343,7 +338,7 @@ class Window(QMainWindow):
 
     def selected_installed(self):
         if self.scan_target != (self.blender.text(), self.folder.text()) or self.inventory_target != self.blender.text():
-            self.warn('Scan the folder after changing Blender or the add-on folder.')
+            self.warn('Scan the folder after changing Blender or the add-on and asset library folder.')
             return []
         selected, seen = [], set()
         for row, package in enumerate(self.packages):
@@ -393,7 +388,7 @@ class Window(QMainWindow):
             self.warn('Select an existing Blender executable.')
             return
         self.remember_blender(self.blender.text())
-        for name, field in [('blender', self.blender), ('folder', self.folder), ('destination', self.destination)]:
+        for name, field in [('blender', self.blender), ('folder', self.folder)]:
             self.settings.setValue(name, field.text())
         self.operation = action
         self.operation_executable = self.blender.text()
