@@ -96,6 +96,24 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(results[1][1], 'Installed')
         self.assertEqual(call.call_args_list[0].args[1], 'backup')
 
+    @patch('worker.require_closed')
+    @patch('worker.blender_call')
+    def test_live_updates_and_unverified_refresh(self, call, closed):
+        worker = Worker('install', 'blender.exe', self.store,
+                        selected=[(0, self.package), (1, self.package)])
+        events = []
+        worker.item_started.connect(lambda row, action: events.append(('start', row)))
+        worker.result.connect(lambda row, text: events.append(('result', row, text)))
+        worker.inventory_updated.connect(lambda inv: events.append(('inventory', inv)))
+        worker.failed.connect(lambda message: events.append(('failed', message)))
+        with patch.object(worker, 'install', return_value='Installed'), \
+             patch.object(worker, 'inventory', side_effect=[self.inventory, self.inventory, RuntimeError('offline')]):
+            worker.run()
+        self.assertEqual([event[0] for event in events],
+                         ['start', 'result', 'inventory', 'start', 'result', 'result', 'failed'])
+        self.assertEqual(events[2][1], self.inventory)
+        self.assertIn('Status unavailable:', events[-2][2])
+
     @patch('worker.blender_call')
     def test_completed_inventory_survives_shutdown_crash(self, call):
         call.side_effect = BlenderShutdownCrash('inventory', self.inventory, 123, 'crashed')

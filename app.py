@@ -392,6 +392,8 @@ class Window(QMainWindow):
         self.worker.failed.connect(self.receive_error)
         self.worker.progress.connect(self.show_progress)
         self.worker.result.connect(self.show_result)
+        self.worker.item_started.connect(self.show_item_started)
+        self.worker.inventory_updated.connect(self.update_live_inventory)
         self.worker.warning.connect(self.log.appendPlainText)
         self.worker.finished.connect(self.worker_finished)
         self.worker.start()
@@ -414,12 +416,46 @@ class Window(QMainWindow):
         name = next((p.name if self.operation == 'install' else p['name'] for i, p in self.operation_selected if i == row), '')
         self.log.appendPlainText(name + ': ' + text + '\n')
 
+    def show_item_started(self, row, action):
+        self.set_result_text(self.table.item(row, 4),
+                             'Installing…' if action == 'install' else 'Uninstalling…')
+
+    def update_live_inventory(self, inv):
+        self.inventory_target = self.operation_executable
+        self.items = installed_items(inv, self.store)
+        if self.scan_target != (self.operation_executable, self.operation_folder):
+            return
+        for row, package in enumerate(self.packages):
+            status = status_for(package, inv, self.store)
+            self.set_result_text(self.table.item(row, 3), status, is_status=True)
+            self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
+            self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
+
+    def save_inventory(self):
+        try:
+            try:
+                cached = self.inventory_store.load()
+                if not isinstance(cached, dict):
+                    cached = {}
+            except (OSError, ValueError):
+                cached = {}
+            cached[key(self.operation_executable)] = self.items
+            self.inventory_store.save(cached)
+        except OSError as exc:
+            self.log.appendPlainText('Could not save installed items: ' + str(exc))
+
     def worker_finished(self):
         self.inputs.setEnabled(True)
         self.tabs.setEnabled(True)
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
         if self.error:
+            if self.inventory_target == self.operation_executable:
+                self.save_inventory()
+            try:
+                self.save_scan()
+            except OSError as exc:
+                self.log.appendPlainText('Could not save scanned items: ' + str(exc))
             self.message.setText('Operation failed; see details below.')
             self.log.appendPlainText(self.error)
             QMessageBox.critical(self, 'Operation failed', self.error)
@@ -446,17 +482,7 @@ class Window(QMainWindow):
                 self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
                 self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)
-        try:
-            try:
-                cached = self.inventory_store.load()
-                if not isinstance(cached, dict):
-                    cached = {}
-            except (OSError, ValueError):
-                cached = {}
-            cached[key(self.operation_executable)] = self.items
-            self.inventory_store.save(cached)
-        except OSError as exc:
-            self.log.appendPlainText('Could not save installed items: ' + str(exc))
+        self.save_inventory()
         try:
             self.save_scan()
         except OSError as exc:

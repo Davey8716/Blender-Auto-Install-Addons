@@ -50,6 +50,8 @@ class Worker(QThread):
     failed = Signal(str)
     progress = Signal(int, int, str)
     result = Signal(int, str)
+    item_started = Signal(int, str)
+    inventory_updated = Signal(object)
     warning = Signal(str)
 
     def __init__(self, action, executable, store, folder='', selected=(), enable=True,
@@ -133,6 +135,7 @@ class Worker(QThread):
             for number, (row, item) in enumerate(self.selected, 1):
                 name = item.name if self.action == 'install' else item['name']
                 self.progress.emit(number - 1, len(self.selected), self.action.title() + ': ' + name)
+                self.item_started.emit(row, self.action)
                 self.warnings = []
                 self.operation_completed = False
                 try:
@@ -161,7 +164,9 @@ class Worker(QThread):
                 try:
                     inv = self.inventory()
                 except Exception as exc:
+                    self.result.emit(row, 'Status unavailable: Could not verify Blender state after this operation. ' + str(exc))
                     raise RuntimeError('Cannot refresh Blender status; batch stopped: ' + str(exc)) from exc
+                self.inventory_updated.emit(inv)
             self.progress.emit(len(self.selected), len(self.selected), 'Batch complete; see per-item results.')
             self.completed.emit({'inventory': inv})
         except Exception as exc:

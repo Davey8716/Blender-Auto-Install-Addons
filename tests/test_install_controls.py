@@ -5,8 +5,10 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton
+from unittest.mock import Mock
 
 from app import Window
+from scanner import Package
 
 
 class InstallControlsTests(unittest.TestCase):
@@ -58,6 +60,33 @@ class InstallControlsTests(unittest.TestCase):
         self.assertEqual(status.foreground().style(), Qt.BrushStyle.NoBrush)
         Window.set_result_text(status, 'Enabled (saved); startup error', is_status=True)
         self.assertEqual(status.foreground().color().name(), '#c62828')
+
+    def test_live_inventory_updates_duplicate_rows(self):
+        class View:
+            set_result_text = staticmethod(Window.set_result_text)
+            is_installed_status = staticmethod(Window.is_installed_status)
+        view = View()
+        view.table = Window.make_table(['Select', 'Name', 'Type', 'Status', 'Details', 'Source', 'Date'])
+        view.table.setRowCount(2)
+        view.packages = [Package('one.zip', 'Sample', 'Legacy', 'sample'),
+                         Package('two.zip', 'Sample', 'Legacy', 'sample')]
+        for row in range(2):
+            Window.put_row(view.table, row, ['Sample', 'Legacy', 'Not installed', '', '', ''])
+        view.operation_executable = 'blender.exe'
+        view.operation_folder = 'folder'
+        view.scan_target = ('blender.exe', 'folder')
+        view.store = Mock()
+        view.install_dates = Mock()
+        view.install_dates.display.return_value = 'today'
+        inv = {'modules': {'sample': {'name': 'Sample', 'path': 'path', 'removable': True,
+                                     'enabled': True, 'loaded': True}}, 'repos': [], 'libraries': []}
+        Window.show_item_started(view, 0, 'install')
+        Window.update_live_inventory(view, inv)
+        for row in range(2):
+            self.assertEqual(view.table.item(row, 3).text(), 'Enabled (saved)')
+            self.assertEqual(view.table.item(row, 6).text(), 'today')
+            self.assertEqual(view.table.item(row, 0).checkState(), Qt.CheckState.Checked)
+        self.assertEqual(view.table.item(0, 4).text(), 'Installing…')
 
 
 if __name__ == '__main__':
