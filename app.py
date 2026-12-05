@@ -101,6 +101,10 @@ class Window(QMainWindow):
         self.uninstall = QPushButton('Uninstall selected')
         self.uninstall.clicked.connect(self.start_uninstall)
         controls.addWidget(self.uninstall)
+        self.cancel_uninstall = QPushButton('Cancel uninstall')
+        self.cancel_uninstall.setEnabled(False)
+        self.cancel_uninstall.clicked.connect(self.request_cancel_uninstall)
+        controls.addWidget(self.cancel_uninstall)
         controls.addStretch()
         install_layout.addLayout(controls)
         install_layout.addWidget(QLabel('Asset files must contain marked assets to appear in Blender’s Asset Browser.'))
@@ -176,7 +180,8 @@ class Window(QMainWindow):
         return buttons
 
     def update_install_control(self, *_):
-        self.install.setEnabled(any(
+        worker = getattr(self, 'worker', None)
+        self.install.setEnabled(not (worker and worker.isRunning()) and any(
             self.table.item(row, 0) is not None
             and self.checked(self.table, row)
             for row in range(self.table.rowCount())
@@ -397,7 +402,11 @@ class Window(QMainWindow):
         self.pending, self.error = None, None
         self.operation_results = {}
         self.inputs.setEnabled(False)
-        self.tabs.setEnabled(False)
+        self.busy_controls = [(widget, widget.isEnabled()) for widget in self.tabs.findChildren(QWidget)
+                              if isinstance(widget, (QPushButton, QLineEdit, QTableWidget, QCheckBox))
+                              and widget is not self.cancel_uninstall]
+        for widget, _ in self.busy_controls:
+            widget.setEnabled(False)
         self.worker = Worker(action, self.blender.text(), self.store, install_dates=self.install_dates, **kwargs)
         self.worker.completed.connect(self.receive)
         self.worker.failed.connect(self.receive_error)
@@ -407,7 +416,14 @@ class Window(QMainWindow):
         self.worker.inventory_updated.connect(self.update_live_inventory)
         self.worker.warning.connect(self.log.appendPlainText)
         self.worker.finished.connect(self.worker_finished)
+        self.cancel_uninstall.setEnabled(action == 'uninstall')
         self.worker.start()
+
+    def request_cancel_uninstall(self):
+        if self.worker and self.worker.isRunning() and self.operation == 'uninstall':
+            self.worker.requestInterruption()
+            self.cancel_uninstall.setEnabled(False)
+            self.message.setText('Cancelling uninstall after the current item finishes…')
 
     def receive(self, result):
         self.pending = result
@@ -457,7 +473,9 @@ class Window(QMainWindow):
 
     def worker_finished(self):
         self.inputs.setEnabled(True)
-        self.tabs.setEnabled(True)
+        for widget, enabled in self.busy_controls:
+            widget.setEnabled(enabled)
+        self.cancel_uninstall.setEnabled(False)
         self.bar.setRange(0, 1)
         self.bar.setValue(1)
         if self.error:
@@ -498,7 +516,11 @@ class Window(QMainWindow):
         except OSError as exc:
             self.log.appendPlainText('Could not save scanned items: ' + str(exc))
         self.update_install_control()
-        self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
+        if self.pending.get('cancelled'):
+            self.message.setText('Uninstall cancelled. Completed changes remain in place; see the results log.')
+            self.log.appendPlainText('Uninstall cancelled. Completed changes remain in place.')
+        else:
+            self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():

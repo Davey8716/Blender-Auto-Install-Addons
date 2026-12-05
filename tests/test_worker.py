@@ -114,6 +114,25 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(events[2][1], self.inventory)
         self.assertIn('Status unavailable:', events[-2][2])
 
+    @patch('worker.require_closed')
+    @patch('worker.blender_call')
+    def test_cancel_uninstall_stops_between_items(self, call, closed):
+        item = {'name': 'Sample', 'kind': 'Legacy', 'module': 'sample', 'path': 'sample',
+                'enabled': False, 'loaded': False, 'removable': True}
+        inv = {'modules': {'sample': item}, 'repos': [], 'libraries': []}
+        worker = Worker('uninstall', 'blender.exe', self.store, selected=[(0, item), (1, item)])
+        completed, results = [], []
+        worker.completed.connect(completed.append)
+        worker.result.connect(lambda row, text: results.append((row, text)))
+        with patch.object(worker, 'inventory', return_value=inv), \
+             patch.object(worker, 'uninstall', return_value='Uninstalled') as uninstall, \
+             patch.object(worker, 'isInterruptionRequested', side_effect=[False, True]):
+            worker.run()
+        uninstall.assert_called_once()
+        self.assertEqual(results, [(0, 'Uninstalled')])
+        self.assertTrue(completed[0]['cancelled'])
+        self.assertEqual(completed[0]['inventory'], inv)
+
     @patch('worker.blender_call')
     def test_completed_inventory_survives_shutdown_crash(self, call):
         call.side_effect = BlenderShutdownCrash('inventory', self.inventory, 123, 'crashed')
