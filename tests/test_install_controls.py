@@ -133,6 +133,9 @@ class InstallControlsTests(unittest.TestCase):
         view.operation_folder = 'folder'
         view.scan_target = ('blender.exe', 'folder')
         view.store = Mock()
+        view.worker = Mock()
+        view.save_scan_safely = Mock()
+        view.save_inventory = Mock()
         view.install_dates = Mock()
         view.install_dates.display.return_value = 'today'
         inv = {'modules': {'sample': {'name': 'Sample', 'path': 'path', 'removable': True,
@@ -144,6 +147,47 @@ class InstallControlsTests(unittest.TestCase):
             self.assertEqual(view.table.item(row, 6).text(), 'today')
             self.assertEqual(view.table.item(row, 0).checkState(), Qt.CheckState.Checked)
         self.assertEqual(view.table.item(0, 4).text(), 'Installing…')
+        view.worker.start_persisted.set.assert_called_once()
+        view.save_inventory.assert_called_once()
+        self.assertEqual(view.save_scan_safely.call_count, 2)
+
+    def test_interrupted_snapshot_restores_with_warning(self):
+        from dataclasses import asdict
+        class View:
+            raw_scan_status = staticmethod(Window.raw_scan_status)
+            scan_status = staticmethod(Window.scan_status)
+            is_installed_status = staticmethod(Window.is_installed_status)
+            put_row = staticmethod(Window.put_row)
+            restore_scan = Window.restore_scan
+        view = View()
+        view.blender = Mock()
+        view.blender.text.return_value = 'blender.exe'
+        view.folder = Mock()
+        view.folder.text.return_value = 'folder'
+        view.scan_store = Mock()
+        package = Package('one.zip', 'Sample', 'Legacy', 'sample')
+        view.scan_store.load.return_value = {'blender': 'blender.exe', 'folder': 'folder',
+            'packages': [{'package': asdict(package), 'status': 'Not installed', 'last_result': 'Installing…'}]}
+        view.table = Window.make_table(['Select', 'Name', 'Type', 'Status', 'Details', 'Source', 'Date'])
+        view.install_dates = Mock()
+        view.install_dates.display.return_value = ''
+        view.set_package_tooltip = Mock()
+        view.update_install_control = Mock()
+        self.assertTrue(view.restore_scan())
+        self.assertIn('Interrupted:', view.table.item(0, 4).text())
+        self.assertEqual(view.table.item(0, 3).text(), 'Not installed')
+
+    def test_failed_recovery_refresh_keeps_cached_state(self):
+        view = Mock()
+        view.busy_controls = []
+        view.error = 'Blender unavailable'
+        view.recovery_refresh = True
+        view.inventory_target = None
+        view.operation_executable = 'blender.exe'
+        Window.worker_finished(view)
+        view.message.setText.assert_called_with('Saved state shown; Blender status could not be verified.')
+        view.log.appendPlainText.assert_called_with('Could not refresh Blender status: Blender unavailable')
+        view.save_scan.assert_called_once()
 
 
 if __name__ == '__main__':

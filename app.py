@@ -131,8 +131,12 @@ class Window(QMainWindow):
         self.bar.setRange(0, 1)
         layout.addWidget(self.bar)
         self.restore_inventory()
-        if not self.restore_scan() and Path(self.folder.text()).is_dir() and self.folder.text().strip() and Path(self.blender.text()).is_file():
-            QTimer.singleShot(0, self.start_scan)
+        restored = self.restore_scan()
+        if Path(self.blender.text()).is_file():
+            if restored:
+                QTimer.singleShot(0, self.start_recovery_refresh)
+            elif self.folder.text().strip() and Path(self.folder.text()).is_dir():
+                QTimer.singleShot(0, self.start_scan)
 
     @staticmethod
     def find_blenders():
@@ -252,7 +256,10 @@ class Window(QMainWindow):
             for index, (package, row) in enumerate(zip(packages, rows)):
                 status = self.raw_scan_status(row['status'])
                 date = self.install_dates.display(self.blender.text(), package, status)
-                self.put_row(self.table, index, [package.name, package.kind, self.scan_status(package, status), row.get('last_result', ''), package.path, date], bool(package.package_id), self.is_installed_status(status))
+                result = row.get('last_result', '')
+                if result in ('Installing…', 'Uninstalling…'):
+                    result = 'Interrupted: operation outcome unknown; check Blender status.'
+                self.put_row(self.table, index, [package.name, package.kind, self.scan_status(package, status), result, package.path, date], bool(package.package_id), self.is_installed_status(status))
                 self.set_package_tooltip(index, package, counts)
             self.update_install_control()
             return True
@@ -371,6 +378,9 @@ class Window(QMainWindow):
             return
         self.launch('scan', folder=self.folder.text())
 
+    def start_recovery_refresh(self):
+        self.launch('refresh', recovery=True)
+
     def start_install(self):
         if self.scan_target != (self.blender.text(), self.folder.text()):
             self.warn('Scan again after changing Blender or the add-on and asset library folder.')
@@ -444,6 +454,7 @@ class Window(QMainWindow):
         self.remember_blender(self.blender.text())
         for name, field in [('blender', self.blender), ('folder', self.folder)]:
             self.settings.setValue(name, field.text())
+        self.recovery_refresh = kwargs.pop('recovery', False)
         self.operation = action
         self.operation_executable = self.blender.text()
         self.operation_folder = self.folder.text()
@@ -457,6 +468,7 @@ class Window(QMainWindow):
         for widget, _ in self.busy_controls:
             widget.setEnabled(False)
         self.worker = Worker(action, self.blender.text(), self.store, install_dates=self.install_dates, **kwargs)
+        self.worker.persist_start = action in ('install', 'uninstall')
         self.worker.completed.connect(self.receive)
         self.worker.failed.connect(self.receive_error)
         self.worker.progress.connect(self.show_progress)
@@ -492,14 +504,20 @@ class Window(QMainWindow):
         self.set_result_text(table.item(row, 4), text)
         name = next((p.name if self.operation == 'install' else p['name'] for i, p in self.operation_selected if i == row), '')
         self.log.appendPlainText(name + ': ' + text + '\n')
+        self.save_scan_safely()
 
     def show_item_started(self, row, action):
-        self.set_result_text(self.table.item(row, 4),
-                             'Installing…' if action == 'install' else 'Uninstalling…')
+        try:
+            self.set_result_text(self.table.item(row, 4),
+                                 'Installing…' if action == 'install' else 'Uninstalling…')
+            self.save_scan_safely()
+        finally:
+            self.worker.start_persisted.set()
 
     def update_live_inventory(self, inv):
         self.inventory_target = self.operation_executable
         self.items = installed_items(inv, self.store)
+        self.save_inventory()
         if self.scan_target != (self.operation_executable, self.operation_folder):
             return
         for row, package in enumerate(self.packages):
@@ -507,6 +525,13 @@ class Window(QMainWindow):
             self.set_result_text(self.table.item(row, 3), Window.scan_status(package, status), is_status=True)
             self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
             self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
+        self.save_scan_safely()
+
+    def save_scan_safely(self):
+        try:
+            self.save_scan()
+        except (OSError, ValueError, TypeError) as exc:
+            self.log.appendPlainText('Could not save scanned items: ' + str(exc))
 
     def save_inventory(self):
         try:
@@ -518,7 +543,7 @@ class Window(QMainWindow):
                 cached = {}
             cached[key(self.operation_executable)] = self.items
             self.inventory_store.save(cached)
-        except OSError as exc:
+        except (OSError, ValueError, TypeError) as exc:
             self.log.appendPlainText('Could not save installed items: ' + str(exc))
 
     def worker_finished(self):
@@ -536,6 +561,10 @@ class Window(QMainWindow):
                 self.save_scan()
             except OSError as exc:
                 self.log.appendPlainText('Could not save scanned items: ' + str(exc))
+            if self.recovery_refresh:
+                self.message.setText('Saved state shown; Blender status could not be verified.')
+                self.log.appendPlainText('Could not refresh Blender status: ' + self.error)
+                return
             self.message.setText('Operation failed; see details below.')
             self.log.appendPlainText(self.error)
             QMessageBox.critical(self, 'Operation failed', self.error)

@@ -2,6 +2,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 import os
+import threading
 
 from PySide6.QtCore import QThread, Signal
 
@@ -64,6 +65,8 @@ class Worker(QThread):
         self.warnings = []
         self.operation_completed = False
         self.install_dates = install_dates
+        self.persist_start = False
+        self.start_persisted = threading.Event()
 
     def record_install(self, package, path):
         if self.install_dates:
@@ -141,7 +144,10 @@ class Worker(QThread):
                     return
                 name = item.name if self.action == 'install' else item['name']
                 self.progress.emit(number - 1, len(self.selected), self.action.title() + ': ' + name)
+                self.start_persisted.clear()
                 self.item_started.emit(row, self.action)
+                if self.persist_start:
+                    self.start_persisted.wait()
                 self.warnings = []
                 self.operation_completed = False
                 try:
