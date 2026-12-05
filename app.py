@@ -80,7 +80,7 @@ class Window(QMainWindow):
         self.scan = QPushButton('Scan folder')
         self.scan.clicked.connect(self.start_scan)
         install_layout.addWidget(self.scan, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Source', 'Installed date'])
+        self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Last result', 'Source', 'Installed date'])
         self.table.setColumnWidth(6, 140)
         install_layout.addWidget(self.table)
         controls = QHBoxLayout()
@@ -206,14 +206,16 @@ class Window(QMainWindow):
             if not isinstance(rows, list):
                 return False
             packages = [Package(**row['package']) for row in rows]
-            if any(not isinstance(row['status'], str) or not isinstance(row['detail'], str) for row in rows):
+            if any(not isinstance(row['status'], str) or not isinstance(row.get('last_result', ''), str) for row in rows):
                 return False
             self.packages = packages
             self.scan_target = (self.blender.text(), self.folder.text())
             self.table.setRowCount(len(rows))
+            counts = Counter((p.kind, p.package_id) for p in packages if p.package_id)
             for index, (package, row) in enumerate(zip(packages, rows)):
                 date = self.install_dates.display(self.blender.text(), package, row['status'])
-                self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path, date], bool(package.package_id), self.is_installed_status(row['status']))
+                self.put_row(self.table, index, [package.name, package.kind, row['status'], row.get('last_result', ''), package.path, date], bool(package.package_id), self.is_installed_status(row['status']))
+                self.set_package_tooltip(index, package, counts)
             self.update_install_control()
             return True
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -223,7 +225,7 @@ class Window(QMainWindow):
         if not self.scan_target:
             return
         rows = [{'package': asdict(package), 'status': self.table.item(row, 3).text(),
-                 'detail': self.table.item(row, 4).text()} for row, package in enumerate(self.packages)]
+                 'last_result': self.table.item(row, 4).toolTip()} for row, package in enumerate(self.packages)]
         try:
             data = self.scan_store.load()
             snapshots = data.get('snapshots', {})
@@ -264,6 +266,8 @@ class Window(QMainWindow):
         failed = text.startswith(('Failed:', 'Status unavailable:', 'Operation reported complete; saved state unverified:'))
         if failed or 'startup error' in text.lower():
             color = QBrush(QColor('#c62828'))
+        elif is_status and text in ('Installed, disabled', 'Multiple installations', 'Library folder missing'):
+            color = QBrush(QColor('#b36b00'))
         elif is_status and (Window.is_installed_status(text) or text == 'Registered'):
             color = QBrush(QColor('#218838'))
         else:
@@ -282,6 +286,13 @@ class Window(QMainWindow):
             if col in (3, 4):
                 Window.set_result_text(item, str(value), is_status=(col == 3))
             table.setItem(row, col, item)
+
+    def set_package_tooltip(self, row, package, counts):
+        detail = package.detail
+        if package.package_id and counts[(package.kind, package.package_id)] > 1:
+            detail += '; duplicate identity — select only one'
+        self.table.item(row, 1).setToolTip(detail or package.name)
+        self.table.item(row, 2).setToolTip(detail or package.kind)
 
     def pick_blender(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Select Blender', self.blender.text(), 'Blender executable (blender.exe);;All files (*)')
@@ -471,10 +482,9 @@ class Window(QMainWindow):
             self.table.setRowCount(len(self.packages))
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)
-                duplicate = counts[(package.kind, package.package_id)] > 1
-                detail = package.detail + ('; duplicate identity — select only one' if duplicate else '')
                 date = self.install_dates.display(self.operation_executable, package, status)
-                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path, date], bool(package.package_id), self.is_installed_status(status))
+                self.put_row(self.table, row, [package.name, package.kind, status, '', package.path, date], bool(package.package_id), self.is_installed_status(status))
+                self.set_package_tooltip(row, package, counts)
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)

@@ -55,6 +55,8 @@ class InstallControlsTests(unittest.TestCase):
         table.setRowCount(1)
         Window.put_row(table, 0, ['Installed', 'Legacy', 'Installed, disabled', '', ''])
         status = table.item(0, 3)
+        self.assertEqual(status.foreground().color().name(), '#b36b00')
+        Window.set_result_text(status, 'Enabled (saved)', is_status=True)
         self.assertEqual(status.foreground().color().name(), '#218838')
         Window.set_result_text(status, 'Not installed', is_status=True)
         self.assertEqual(status.foreground().style(), Qt.BrushStyle.NoBrush)
