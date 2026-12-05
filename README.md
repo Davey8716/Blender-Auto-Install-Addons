@@ -19,6 +19,8 @@ In **Installed items**, click **Refresh installed items** to list user-installed
 
 The installed-items list and scanned archive table are saved as JSON in the app's local data folder and restored when the app opens. They are snapshots; refresh or scan again to see changes made outside the app. Before enabling or uninstalling, the app checks the current Blender inventory.
 
+The scan table ticks packages found in the selected Blender installation. These checkboxes also select packages for installation: use **Clear** before selecting a new batch if needed. Switching Blender executables restores that executable's last scanned view; scan the folder for a version that has no saved view. Refreshing or scanning resets the ticks to the current installation state. Blender executables that share a configuration can share installed items.
+
 Close all instances of the selected Blender executable before changing anything. The app checks for running Blender processes on Windows and backs up an existing `userpref.blend` into the selected Blender configuration's `batch_installer_backups` folder before each batch. It starts hidden Blender interface processes for enabling and removal, supporting add-ons that require keyboard configuration. These processes exit after the operation; allow the batch to finish before opening Blender.
 
 The app uses Blender's user configuration and saves preferences when enabling add-ons. Only install add-ons you trust: enabling an add-on executes its code. Blender 5.2 is the primary target; older versions may not support extensions or the same command-line operations.

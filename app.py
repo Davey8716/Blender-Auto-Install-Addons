@@ -117,6 +117,7 @@ class Window(QMainWindow):
         overlap = self.style().pixelMetric(QStyle.PixelMetric.PM_TabBarBaseOverlap, None, self.tabs)
         log_layout.setContentsMargins(0, max(0, tab_height - overlap), 0, 0)
         self.blender.textChanged.connect(self.restore_inventory)
+        self.blender.textChanged.connect(self.change_scan_target)
         self.update_installed_controls()
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
         self.message = QLabel('Choose Blender, then scan archives or refresh installed items.')
@@ -216,6 +217,8 @@ class Window(QMainWindow):
     def restore_scan(self):
         try:
             data = self.scan_store.load()
+            if 'snapshots' in data:
+                data = data['snapshots'].get(key(self.blender.text()), {})
             if data.get('blender') != self.blender.text() or data.get('folder') != self.folder.text():
                 return False
             rows = data['packages']
@@ -228,7 +231,7 @@ class Window(QMainWindow):
             self.scan_target = (self.blender.text(), self.folder.text())
             self.table.setRowCount(len(rows))
             for index, (package, row) in enumerate(zip(packages, rows)):
-                self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path], bool(package.package_id))
+                self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path], bool(package.package_id), self.is_installed_status(row['status']))
             return True
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return False
@@ -238,7 +241,30 @@ class Window(QMainWindow):
             return
         rows = [{'package': asdict(package), 'status': self.table.item(row, 3).text(),
                  'detail': self.table.item(row, 4).text()} for row, package in enumerate(self.packages)]
-        self.scan_store.save({'blender': self.scan_target[0], 'folder': self.scan_target[1], 'packages': rows})
+        try:
+            data = self.scan_store.load()
+            snapshots = data.get('snapshots', {})
+            if not isinstance(snapshots, dict):
+                snapshots = {}
+            if 'blender' in data:
+                snapshots[key(data['blender'])] = data
+        except (OSError, ValueError, TypeError, AttributeError):
+            snapshots = {}
+        snapshots[key(self.scan_target[0])] = {'blender': self.scan_target[0], 'folder': self.scan_target[1], 'packages': rows}
+        self.scan_store.save({'snapshots': snapshots})
+
+    @staticmethod
+    def is_installed_status(status):
+        return status in ('Enabled (saved)', 'Enabled (saved); startup error',
+                          'Installed, disabled', 'Multiple installations',
+                          'Library registered', 'Library folder missing')
+
+    def change_scan_target(self):
+        if not self.restore_scan():
+            self.scan_target = None
+            self.packages = []
+            self.table.setRowCount(0)
+            self.message.setText('Scan the folder for the selected Blender version.')
 
     @staticmethod
     def select_all(table, checked):
@@ -408,10 +434,12 @@ class Window(QMainWindow):
                 status = status_for(package, inv, self.store)
                 duplicate = counts[(package.kind, package.package_id)] > 1
                 detail = package.detail + ('; duplicate identity — select only one' if duplicate else '')
-                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path], bool(package.package_id))
+                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path], bool(package.package_id), self.is_installed_status(status))
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
-                self.table.item(row, 3).setText(status_for(package, inv, self.store))
+                status = status_for(package, inv, self.store)
+                self.table.item(row, 3).setText(status)
+                self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)
         self.render_installed()
         try:
