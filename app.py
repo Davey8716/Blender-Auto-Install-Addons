@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
     QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget)
 
-from backend import InstallDates, LibraryStore, installed_items, status_for, enablement, key
+from backend import InstallDates, LibraryStore, installed_items, status_for, key
 from worker import Worker
 from scanner import Package
 
@@ -96,33 +96,20 @@ class Window(QMainWindow):
         self.table.itemChanged.connect(self.update_install_control)
         self.update_install_control()
         controls.addWidget(self.install)
-        controls.addStretch()
-        install_layout.addLayout(controls)
-        install_layout.addWidget(QLabel('Asset files must contain marked assets to appear in Blender’s Asset Browser.'))
-        self.tabs.addTab(install_page, 'Install from folder')
-        installed_page = QWidget()
-        installed_layout = QVBoxLayout(installed_page)
-        self.installed_table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Installed path'])
-        installed_layout.addWidget(self.installed_table)
-        controls = QHBoxLayout()
-        self.installed_selection_buttons = self.selection_buttons(controls, self.installed_table)
-        self.enable_selected = QPushButton('Enable selected')
-        self.enable_selected.clicked.connect(self.start_enable)
-        controls.addWidget(self.enable_selected)
         self.delete_files = QCheckBox('Also delete selected app-managed asset folders')
         controls.addWidget(self.delete_files)
         self.uninstall = QPushButton('Uninstall selected')
         self.uninstall.clicked.connect(self.start_uninstall)
         controls.addWidget(self.uninstall)
-        installed_layout.addLayout(controls)
-        installed_layout.addWidget(QLabel('User-installed items only. Asset files are retained unless deletion is checked.'))
-        self.tabs.addTab(installed_page, 'Installed items')
+        controls.addStretch()
+        install_layout.addLayout(controls)
+        install_layout.addWidget(QLabel('Asset files must contain marked assets to appear in Blender’s Asset Browser.'))
+        self.tabs.addTab(install_page, 'Install from folder')
         tab_height = self.tabs.tabBar().sizeHint().height()
         overlap = self.style().pixelMetric(QStyle.PixelMetric.PM_TabBarBaseOverlap, None, self.tabs)
         log_layout.setContentsMargins(0, max(0, tab_height - overlap), 0, 0)
         self.blender.textChanged.connect(self.restore_inventory)
         self.blender.textChanged.connect(self.change_scan_target)
-        self.update_installed_controls()
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
         self.message = QLabel('Choose Blender and an add-on folder, then scan the folder.')
         layout.addWidget(self.message)
@@ -188,13 +175,6 @@ class Window(QMainWindow):
             buttons.append(button)
         return buttons
 
-    def update_installed_controls(self):
-        enabled = bool(self.items) and self.inventory_target == self.blender.text()
-        self.tabs.setTabEnabled(1, enabled)
-        for widget in [self.installed_table, self.enable_selected, self.delete_files,
-                       self.uninstall, *self.installed_selection_buttons]:
-            widget.setEnabled(enabled)
-
     def update_install_control(self, *_):
         self.install.setEnabled(any(
             self.table.item(row, 0) is not None
@@ -214,17 +194,6 @@ class Window(QMainWindow):
                 self.inventory_target = self.blender.text()
         except (OSError, ValueError, TypeError, AttributeError):
             pass
-        self.render_installed()
-        self.update_installed_controls()
-        if self.items:
-            self.message.setText('Showing saved installed items. Scan the folder to check for changes made in Blender.')
-
-    def render_installed(self):
-        self.installed_table.setRowCount(len(self.items))
-        for row, item in enumerate(self.items):
-            asset = item['kind'] == 'Asset library'
-            detail = ('App-managed files' if item.get('managed') else 'External library; files retained') if asset else item.get('startup_error', '')
-            self.put_row(self.installed_table, row, [item['name'], item['kind'], 'Registered' if asset else enablement(item), detail, item['path']])
 
     def restore_scan(self):
         try:
@@ -357,22 +326,26 @@ class Window(QMainWindow):
         return table.item(row, 0).checkState() == Qt.CheckState.Checked
 
     def selected_installed(self):
-        if self.inventory_target != self.blender.text():
-            self.warn('Scan the folder after changing Blender.')
+        if self.scan_target != (self.blender.text(), self.folder.text()) or self.inventory_target != self.blender.text():
+            self.warn('Scan the folder after changing Blender or the add-on folder.')
             return []
-        selected = [(i, item) for i, item in enumerate(self.items) if self.checked(self.installed_table, i)]
+        selected, seen = [], set()
+        for row, package in enumerate(self.packages):
+            if not self.checked(self.table, row):
+                continue
+            record = self.store.find(package.package_id) if package.kind == 'Asset library' else None
+            for item in self.items:
+                matches = (item['kind'] == package.kind and (
+                    (package.kind == 'Legacy' and item['module'] == package.package_id) or
+                    (package.kind == 'Extension' and item['module'].rsplit('.', 1)[-1] == package.package_id) or
+                    (package.kind == 'Asset library' and record and key(item['path']) == key(record['path']))))
+                identity = (item['kind'], item['module'], key(item['path']))
+                if matches and identity not in seen:
+                    selected.append((row, item))
+                    seen.add(identity)
         if not selected:
-            self.warn('Select at least one installed item.')
+            self.warn('Select at least one installed package in the folder table.')
         return selected
-
-    def start_enable(self):
-        selected = self.selected_installed()
-        if selected and all(item['kind'] == 'Asset library' for _, item in selected):
-            QMessageBox.information(self, 'Asset libraries', 'Registered asset libraries do not need enabling. Select an add-on to enable it.')
-            return
-        selected = [(i, item) for i, item in selected if item['kind'] != 'Asset library']
-        if selected:
-            self.launch('enable', selected=selected)
 
     def start_uninstall(self):
         selected = self.selected_installed()
@@ -436,7 +409,7 @@ class Window(QMainWindow):
 
     def show_result(self, row, text):
         self.operation_results[row] = text
-        table = self.table if self.operation == 'install' else self.installed_table
+        table = self.table
         self.set_result_text(table.item(row, 4), text)
         name = next((p.name if self.operation == 'install' else p['name'] for i, p in self.operation_selected if i == row), '')
         self.log.appendPlainText(name + ': ' + text + '\n')
@@ -473,15 +446,6 @@ class Window(QMainWindow):
                 self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
                 self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)
-        self.render_installed()
-        if self.operation in ('enable', 'uninstall'):
-            for row, original in self.operation_selected:
-                result = self.operation_results.get(row)
-                if result:
-                    for index, item in enumerate(self.items):
-                        if (item['kind'], item['module'], key(item['path'])) == (original['kind'], original['module'], key(original['path'])):
-                            self.set_result_text(self.installed_table.item(index, 4), result)
-                            break
         try:
             try:
                 cached = self.inventory_store.load()
@@ -497,7 +461,6 @@ class Window(QMainWindow):
             self.save_scan()
         except OSError as exc:
             self.log.appendPlainText('Could not save scanned items: ' + str(exc))
-        self.update_installed_controls()
         self.update_install_control()
         self.message.setText(f'Blender {inv["version"]}: {len(self.items)} user-installed item(s). Results remain in the log below.')
 
