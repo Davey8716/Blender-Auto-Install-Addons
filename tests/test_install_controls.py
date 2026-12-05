@@ -33,11 +33,11 @@ class InstallControlsTests(unittest.TestCase):
         table.setRowCount(2)
         Window.put_row(table, 0, ['Installed', 'Legacy', 'Installed, disabled', '', ''], checked=True)
         Window.put_row(table, 1, ['New', 'Legacy', 'Not installed', '', ''])
-        self.assertFalse(button.isEnabled())
+        self.assertTrue(button.isEnabled())
         table.item(1, 0).setCheckState(Qt.CheckState.Checked)
         self.assertTrue(button.isEnabled())
         table.item(1, 3).setText('Enabled (saved)')
-        self.assertFalse(button.isEnabled())
+        self.assertTrue(button.isEnabled())
         table.item(0, 3).setText('Not installed')
         self.assertTrue(button.isEnabled())
         Window.select_all(table, False)
@@ -47,6 +47,17 @@ class InstallControlsTests(unittest.TestCase):
         table.setRowCount(0)
         self.controls.update_install_control()
         self.assertFalse(button.isEnabled())
+
+    def test_installed_status_color_updates(self):
+        table = self.controls.table
+        table.setRowCount(1)
+        Window.put_row(table, 0, ['Installed', 'Legacy', 'Installed, disabled', '', ''])
+        status = table.item(0, 3)
+        self.assertEqual(status.foreground().color().name(), '#218838')
+        Window.set_result_text(status, 'Not installed', is_status=True)
+        self.assertEqual(status.foreground().style(), Qt.BrushStyle.NoBrush)
+        Window.set_result_text(status, 'Enabled (saved); startup error', is_status=True)
+        self.assertEqual(status.foreground().color().name(), '#c62828')
 
 
 if __name__ == '__main__':

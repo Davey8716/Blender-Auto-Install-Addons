@@ -196,9 +196,7 @@ class Window(QMainWindow):
     def update_install_control(self, *_):
         self.install.setEnabled(any(
             self.table.item(row, 0) is not None
-            and self.table.item(row, 3) is not None
             and self.checked(self.table, row)
-            and not self.is_installed_status(self.table.item(row, 3).text())
             for row in range(self.table.rowCount())
         ))
 
@@ -288,11 +286,17 @@ class Window(QMainWindow):
                 item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
 
     @staticmethod
-    def set_result_text(item, text):
+    def set_result_text(item, text, is_status=False):
         item.setText(text.splitlines()[0] if text else '')
         item.setToolTip(text)
         failed = text.startswith(('Failed:', 'Status unavailable:', 'Operation reported complete; saved state unverified:'))
-        item.setForeground(QBrush(QColor('#c62828')) if failed or 'startup error' in text.lower() else QBrush())
+        if failed or 'startup error' in text.lower():
+            color = QBrush(QColor('#c62828'))
+        elif is_status and (Window.is_installed_status(text) or text == 'Registered'):
+            color = QBrush(QColor('#218838'))
+        else:
+            color = QBrush()
+        item.setForeground(color)
 
     @staticmethod
     def put_row(table, row, values, selectable=True, checked=False):
@@ -304,7 +308,7 @@ class Window(QMainWindow):
             item = QTableWidgetItem(str(value))
             item.setToolTip(str(value))
             if col in (3, 4):
-                Window.set_result_text(item, str(value))
+                Window.set_result_text(item, str(value), is_status=(col == 3))
             table.setItem(row, col, item)
 
     def pick_blender(self):
@@ -461,7 +465,7 @@ class Window(QMainWindow):
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)
-                self.set_result_text(self.table.item(row, 3), status)
+                self.set_result_text(self.table.item(row, 3), status, is_status=True)
                 self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)
         self.render_installed()
