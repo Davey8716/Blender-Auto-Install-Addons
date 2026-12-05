@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget)
@@ -46,8 +46,16 @@ class Window(QMainWindow):
         self.inputs = QWidget()
         inputs = QVBoxLayout(self.inputs)
         inputs.setContentsMargins(11, 0, 0, 0)
-        self.blender = QLineEdit(self.settings.value('blender', self.default_blender()))
-        self.path_row(inputs, 'Blender executable', self.blender, self.pick_blender)
+        self.blender_choices = QComboBox()
+        self.blender_choices.setEditable(True)
+        self.blender_choices.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        saved = self.settings.value('blender', '', type=str)
+        history = self.settings.value('blender_executables', [], type=list)
+        for path in [saved, *history, *self.find_blenders()]:
+            self.add_blender_choice(path)
+        self.blender_choices.setCurrentText(saved or self.default_blender())
+        self.blender = self.blender_choices.lineEdit()
+        self.path_row(inputs, 'Blender executable', self.blender_choices, self.pick_blender)
         layout.addWidget(self.inputs)
         self.refresh = QPushButton('Refresh installed items')
         self.refresh.clicked.connect(lambda: self.launch('refresh'))
@@ -121,10 +129,25 @@ class Window(QMainWindow):
             QTimer.singleShot(0, self.start_scan)
 
     @staticmethod
-    def default_blender():
+    def find_blenders():
         root = Path(os.environ.get('PROGRAMFILES', r'C:\Program Files')) / 'Blender Foundation'
-        candidates = sorted(root.glob('Blender */blender.exe'), reverse=True)
-        return str(candidates[0]) if candidates else ''
+        return [str(path) for path in sorted(root.glob('Blender */blender.exe'), reverse=True) if path.is_file()]
+
+    @classmethod
+    def default_blender(cls):
+        candidates = cls.find_blenders()
+        return candidates[0] if candidates else ''
+
+    def add_blender_choice(self, path):
+        if path and not any(os.path.normcase(os.path.normpath(self.blender_choices.itemText(i))) ==
+                            os.path.normcase(os.path.normpath(path)) for i in range(self.blender_choices.count())):
+            self.blender_choices.addItem(path)
+
+    def remember_blender(self, path):
+        self.add_blender_choice(path)
+        self.settings.setValue('blender', path)
+        self.settings.setValue('blender_executables', [self.blender_choices.itemText(i)
+                                                       for i in range(self.blender_choices.count())])
 
     def path_row(self, layout, label, field, callback):
         row = QHBoxLayout()
@@ -239,6 +262,7 @@ class Window(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, 'Select Blender', self.blender.text(), 'Blender executable (blender.exe);;All files (*)')
         if path:
             self.blender.setText(path)
+            self.remember_blender(path)
 
     def pick_folder(self, field):
         path = QFileDialog.getExistingDirectory(self, 'Select folder', field.text())
@@ -323,6 +347,7 @@ class Window(QMainWindow):
         if not Path(self.blender.text()).is_file():
             self.warn('Select an existing Blender executable.')
             return
+        self.remember_blender(self.blender.text())
         for name, field in [('blender', self.blender), ('folder', self.folder), ('destination', self.destination)]:
             self.settings.setValue(name, field.text())
         self.operation = action

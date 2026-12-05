@@ -11,7 +11,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-In **Install from folder**, choose Blender and your ZIP parent folder, then scan. Select packages and install them. Existing add-ons are enabled without reinstalling when enabling is checked; replacement is off by default. Errors distinguish installation from enabling and include Blender's output in the results log.
+Choose a Blender executable from the drop-down. Installations in the standard Windows Blender Foundation folder are listed automatically; use **Browse** or type a path for other installations. Browsed and used executables are remembered. In **Install from folder**, choose your ZIP parent folder, then scan. Select packages and install them. Existing add-ons are enabled without reinstalling when enabling is checked; replacement is off by default. Errors distinguish installation from enabling and include Blender's output in the results log.
 
 For asset ZIPs, choose a permanent **Asset destination**. The app extracts each library into its own folder and registers it in Blender's Asset Libraries. Identical ZIPs are treated as one library; select only one copy. Keep the destination in place after installation. `.blend` content appears in the Asset Browser only if its creator marked assets. Other content can still be opened or appended in Blender. Archives containing another ZIP must be unpacked manually.
 
