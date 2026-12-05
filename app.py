@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
@@ -15,6 +15,14 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 from backend import InstallDates, LibraryStore, installed_items, status_for, key
 from worker import Worker
 from scanner import Package
+
+
+class BlenderComboBox(QComboBox):
+    about_to_show = Signal()
+
+    def showPopup(self):
+        self.about_to_show.emit()
+        super().showPopup()
 
 
 class Window(QMainWindow):
@@ -48,14 +56,15 @@ class Window(QMainWindow):
         self.inputs = QWidget()
         inputs = QVBoxLayout(self.inputs)
         inputs.setContentsMargins(11, 0, 0, 0)
-        self.blender_choices = QComboBox()
+        self.blender_choices = BlenderComboBox()
         self.blender_choices.setEditable(True)
         self.blender_choices.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         saved = self.settings.value('blender', '', type=str)
         history = self.settings.value('blender_executables', [], type=list)
         for path in [saved, *history, *self.find_blenders()]:
             self.add_blender_choice(path)
-        self.blender_choices.setCurrentText(saved or self.default_blender())
+        self.blender_choices.setCurrentText(saved if saved and Path(saved).is_file() else self.default_blender())
+        self.persist_blender_choices()
         self.blender = self.blender_choices.lineEdit()
         self.path_row(inputs, 'Blender executable', self.blender_choices, self.pick_blender)
         layout.addWidget(self.inputs)
@@ -110,6 +119,7 @@ class Window(QMainWindow):
         tab_height = self.tabs.tabBar().sizeHint().height()
         overlap = self.style().pixelMetric(QStyle.PixelMetric.PM_TabBarBaseOverlap, None, self.tabs)
         log_layout.setContentsMargins(0, max(0, tab_height - overlap), 0, 0)
+        self.blender_choices.about_to_show.connect(self.prune_blender_choices)
         self.blender.textChanged.connect(self.restore_inventory)
         self.blender.textChanged.connect(self.change_scan_target)
         layout.addWidget(QLabel('Close Blender before changing add-ons or libraries. Preferences are backed up before each batch.'))
@@ -133,15 +143,31 @@ class Window(QMainWindow):
         return candidates[0] if candidates else ''
 
     def add_blender_choice(self, path):
-        if path and not any(os.path.normcase(os.path.normpath(self.blender_choices.itemText(i))) ==
+        if path and Path(path).is_file() and not any(os.path.normcase(os.path.normpath(self.blender_choices.itemText(i))) ==
                             os.path.normcase(os.path.normpath(path)) for i in range(self.blender_choices.count())):
             self.blender_choices.addItem(path)
 
-    def remember_blender(self, path):
-        self.add_blender_choice(path)
-        self.settings.setValue('blender', path)
+    def persist_blender_choices(self):
+        self.settings.setValue('blender', self.blender_choices.currentText())
         self.settings.setValue('blender_executables', [self.blender_choices.itemText(i)
                                                        for i in range(self.blender_choices.count())])
+
+    def prune_blender_choices(self):
+        current = self.blender_choices.currentText()
+        for index in reversed(range(self.blender_choices.count())):
+            if not Path(self.blender_choices.itemText(index)).is_file():
+                self.blender_choices.removeItem(index)
+        if current and Path(current).is_file():
+            self.blender_choices.setCurrentText(current)
+        elif current:
+            self.blender_choices.setCurrentIndex(0 if self.blender_choices.count() else -1)
+            if not self.blender_choices.count():
+                self.blender_choices.clearEditText()
+        self.persist_blender_choices()
+
+    def remember_blender(self, path):
+        self.add_blender_choice(path)
+        self.persist_blender_choices()
 
     def path_row(self, layout, label, field, callback):
         row = QHBoxLayout()

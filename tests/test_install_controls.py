@@ -1,10 +1,12 @@
 import os
 import unittest
+import tempfile
+from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QPushButton, QComboBox
 from unittest.mock import Mock
 
 from app import Window
@@ -27,6 +29,37 @@ class InstallControlsTests(unittest.TestCase):
         self.controls.install = QPushButton()
         self.controls.table.itemChanged.connect(self.controls.update_install_control)
         self.controls.update_install_control()
+
+    def test_missing_blender_executables_are_removed_and_forgotten(self):
+        class View:
+            add_blender_choice = Window.add_blender_choice
+            persist_blender_choices = Window.persist_blender_choices
+            prune_blender_choices = Window.prune_blender_choices
+
+        with tempfile.TemporaryDirectory() as directory:
+            removed = Path(directory) / 'removed.exe'
+            remaining = Path(directory) / 'remaining.exe'
+            removed.touch()
+            remaining.touch()
+            view = View()
+            view.blender_choices = QComboBox()
+            view.blender_choices.setEditable(True)
+            view.settings = Mock()
+            view.add_blender_choice(str(removed))
+            view.add_blender_choice(str(remaining))
+            view.blender_choices.setCurrentText(str(removed))
+            removed.unlink()
+            view.prune_blender_choices()
+            self.assertEqual(view.blender_choices.count(), 1)
+            self.assertEqual(view.blender_choices.currentText(), str(remaining))
+            view.settings.setValue.assert_any_call('blender', str(remaining))
+            view.settings.setValue.assert_any_call('blender_executables', [str(remaining)])
+            remaining.unlink()
+            view.prune_blender_choices()
+            self.assertEqual(view.blender_choices.currentText(), '')
+            view.settings.setValue.assert_any_call('blender_executables', [])
+            view.add_blender_choice(str(removed))
+            self.assertEqual(view.blender_choices.count(), 0)
 
     def test_selection_and_status_updates(self):
         table = self.controls.table
