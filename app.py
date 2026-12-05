@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
     QProgressBar, QPushButton, QStyle, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget)
 
-from backend import LibraryStore, installed_items, status_for, enablement, key
+from backend import InstallDates, LibraryStore, installed_items, status_for, enablement, key
 from worker import Worker
 from scanner import Package
 
@@ -35,6 +35,7 @@ class Window(QMainWindow):
         self.store = LibraryStore(location / 'libraries.json')
         self.inventory_store = LibraryStore(location / 'installed_items.json')
         self.scan_store = LibraryStore(location / 'scanned_items.json')
+        self.install_dates = InstallDates(location / 'install_dates.json')
         self.packages, self.items = [], []
         self.scan_target = None
         self.inventory_target = None
@@ -79,7 +80,8 @@ class Window(QMainWindow):
         self.scan = QPushButton('Scan folder')
         self.scan.clicked.connect(self.start_scan)
         install_layout.addWidget(self.scan, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Source'])
+        self.table = self.make_table(['Select', 'Name', 'Type', 'Status', 'Details / result', 'Source', 'Installed date'])
+        self.table.setColumnWidth(6, 140)
         install_layout.addWidget(self.table)
         controls = QHBoxLayout()
         self.selection_buttons(controls, self.table)
@@ -241,7 +243,8 @@ class Window(QMainWindow):
             self.scan_target = (self.blender.text(), self.folder.text())
             self.table.setRowCount(len(rows))
             for index, (package, row) in enumerate(zip(packages, rows)):
-                self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path], bool(package.package_id), self.is_installed_status(row['status']))
+                date = self.install_dates.display(self.blender.text(), package, row['status'])
+                self.put_row(self.table, index, [package.name, package.kind, row['status'], row['detail'], package.path, date], bool(package.package_id), self.is_installed_status(row['status']))
             self.update_install_control()
             return True
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -411,7 +414,7 @@ class Window(QMainWindow):
         self.operation_results = {}
         self.inputs.setEnabled(False)
         self.tabs.setEnabled(False)
-        self.worker = Worker(action, self.blender.text(), self.store, **kwargs)
+        self.worker = Worker(action, self.blender.text(), self.store, install_dates=self.install_dates, **kwargs)
         self.worker.completed.connect(self.receive)
         self.worker.failed.connect(self.receive_error)
         self.worker.progress.connect(self.show_progress)
@@ -461,11 +464,13 @@ class Window(QMainWindow):
                 status = status_for(package, inv, self.store)
                 duplicate = counts[(package.kind, package.package_id)] > 1
                 detail = package.detail + ('; duplicate identity — select only one' if duplicate else '')
-                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path], bool(package.package_id), self.is_installed_status(status))
+                date = self.install_dates.display(self.operation_executable, package, status)
+                self.put_row(self.table, row, [package.name, package.kind, status, detail, package.path, date], bool(package.package_id), self.is_installed_status(status))
         elif self.scan_target and self.scan_target[0] == self.operation_executable:
             for row, package in enumerate(self.packages):
                 status = status_for(package, inv, self.store)
                 self.set_result_text(self.table.item(row, 3), status, is_status=True)
+                self.table.item(row, 6).setText(self.install_dates.display(self.operation_executable, package, status))
                 self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if self.is_installed_status(status) else Qt.CheckState.Unchecked)
         self.items = installed_items(inv, self.store)
         self.render_installed()

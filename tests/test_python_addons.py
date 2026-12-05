@@ -43,7 +43,7 @@ class PythonAddonTests(unittest.TestCase):
             with zipfile.ZipFile(kwargs['path']) as archive:
                 self.assertEqual(set(archive.namelist()), {'package/__init__.py', 'package/data/example.txt'})
                 self.assertEqual(archive.read('package/data/example.txt'), b'content')
-        with patch.object(worker, 'mutate', side_effect=mutate):
+        with patch.object(worker, 'mutate', side_effect=mutate), patch.object(worker, 'inventory', return_value={'modules': {'package': {'path': str(folder)}}}):
             worker.install(package, {'modules': {}, 'repos': [], 'libraries': []})
 
     def test_single_file_is_passed_directly_to_blender(self):
@@ -51,7 +51,7 @@ class PythonAddonTests(unittest.TestCase):
         source.write_text(ENTRY)
         package = scan_folder(self.root)[0]
         worker = Worker('install', 'blender.exe', LibraryStore(self.root / 'store.json'), enable=False)
-        with patch.object(worker, 'mutate') as mutate:
+        with patch.object(worker, 'mutate') as mutate, patch.object(worker, 'inventory', return_value={'modules': {'single': {'path': str(source)}}}):
             worker.install(package, {'modules': {}, 'repos': [], 'libraries': []})
         mutate.assert_called_once_with('legacy-install', path=str(source), module='single', replace=False)
 

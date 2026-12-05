@@ -4,7 +4,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import BlenderResultUnknown, BlenderShutdownCrash, LibraryStore
+from backend import BlenderResultUnknown, BlenderShutdownCrash, InstallDates, LibraryStore
 from scanner import Package
 from worker import StatusUnavailable, Worker, standalone_addon_archive
 
@@ -16,6 +16,29 @@ class WorkerTests(unittest.TestCase):
         self.store = LibraryStore(Path(self.temporary.name) / 'manifest.json')
         self.package = Package('sample.zip', 'Sample', 'Legacy', 'sample')
         self.inventory = {'modules': {'sample': {'enabled': False, 'loaded': False}}, 'repos': [], 'libraries': []}
+
+    def test_install_dates_persist_and_clear_after_removal(self):
+        dates = InstallDates(Path(self.temporary.name) / 'dates.json')
+        status = 'Installed, disabled'
+        self.assertEqual(dates.display('blender.exe', self.package, status), 'Unknown')
+        dates.record('blender.exe', self.package, 'installed/sample')
+        displayed = InstallDates(dates.store.filename).display('blender.exe', self.package, status)
+        self.assertRegex(displayed, r'^\d{4}-\d\d-\d\d \d\d:\d\d$')
+        self.assertEqual(dates.display('other.exe', self.package, status), 'Unknown')
+        self.assertEqual(dates.display('blender.exe', self.package, 'Not installed'), '')
+        self.assertEqual(dates.display('blender.exe', self.package, 'Multiple installations'), 'Unknown')
+        dates.remove('blender.exe', 'installed/sample')
+        self.assertEqual(dates.display('blender.exe', self.package, status), 'Unknown')
+
+    def test_date_recorded_before_enabling_failure(self):
+        dates = InstallDates(Path(self.temporary.name) / 'dates.json')
+        worker = Worker('install', 'blender.exe', self.store, install_dates=dates)
+        inventory = {'modules': {}, 'repos': [], 'libraries': []}
+        installed = {'modules': {'sample': {'path': 'installed/sample'}}}
+        with patch.object(worker, 'inventory', return_value=installed), patch.object(worker, 'mutate', side_effect=[None, RuntimeError('enable failed')]), patch('worker.standalone_addon_archive', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'enabling failed'):
+                worker.install(self.package, inventory)
+        self.assertNotEqual(dates.display('blender.exe', self.package, 'Installed, disabled'), 'Unknown')
 
     def test_standalone_addon_stages_without_shared_license(self):
         source = Path(self.temporary.name) / 'source.zip'

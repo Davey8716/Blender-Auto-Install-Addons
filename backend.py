@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 import zipfile
+from datetime import datetime, timezone
 
 HELPER = str(Path(__file__).with_name('blender_helper.py'))
 
@@ -83,6 +84,37 @@ def file_hash(path):
 
 def key(path):
     return os.path.normcase(str(Path(path).resolve()))
+
+
+class InstallDates:
+    def __init__(self, filename):
+        self.store = LibraryStore(filename)
+
+    def record(self, executable, package, path):
+        data = self.store.load()
+        identity = json.dumps([key(executable), package.kind, package.package_id])
+        data[identity] = {'date': datetime.now(timezone.utc).isoformat(), 'path': key(path)}
+        self.store.save(data)
+
+    def remove(self, executable, path):
+        data = self.store.load()
+        target = key(path)
+        data = {identity: record for identity, record in data.items()
+                if not (json.loads(identity)[0] == key(executable) and record.get('path') == target)}
+        self.store.save(data)
+
+    def display(self, executable, package, status):
+        if status not in ('Enabled (saved)', 'Enabled (saved); startup error', 'Installed, disabled',
+                          'Multiple installations', 'Library registered', 'Library folder missing'):
+            return ''
+        if status == 'Multiple installations':
+            return 'Unknown'
+        try:
+            identity = json.dumps([key(executable), package.kind, package.package_id])
+            value = self.store.load().get(identity, {}).get('date')
+            return datetime.fromisoformat(value).astimezone().strftime('%Y-%m-%d %H:%M') if value else 'Unknown'
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 'Unknown'
 
 
 class LibraryStore:

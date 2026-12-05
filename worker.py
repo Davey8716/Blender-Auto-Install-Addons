@@ -53,7 +53,7 @@ class Worker(QThread):
     warning = Signal(str)
 
     def __init__(self, action, executable, store, folder='', selected=(), enable=True,
-                 replace=False, destination='', delete_assets=False):
+                 replace=False, destination='', delete_assets=False, install_dates=None):
         super().__init__()
         self.action, self.executable, self.store = action, executable, store
         self.folder, self.selected = folder, selected
@@ -61,6 +61,21 @@ class Worker(QThread):
         self.destination, self.delete_assets = destination, delete_assets
         self.warnings = []
         self.operation_completed = False
+        self.install_dates = install_dates
+
+    def record_install(self, package, path):
+        if self.install_dates:
+            try:
+                self.install_dates.record(self.executable, package, path)
+            except (OSError, ValueError, TypeError) as exc:
+                self.warnings.append('Could not save installation date: ' + str(exc))
+
+    def forget_install(self, path):
+        if self.install_dates:
+            try:
+                self.install_dates.remove(self.executable, path)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                self.warnings.append('Could not remove installation date: ' + str(exc))
 
     def mutate(self, op, **values):
         try:
@@ -171,6 +186,8 @@ class Worker(QThread):
                 updated = self.inventory()
                 if not any(key(lib['path']) == key(path) for lib in updated['libraries']):
                     raise RuntimeError('Library registration was not saved')
+                if extracted:
+                    self.record_install(package, path)
             except StatusUnavailable:
                 raise
             except Exception as exc:
@@ -196,8 +213,10 @@ class Worker(QThread):
                     else:
                         path = staged if standalone_addon_archive(package.path, module, staged) else package.path
                     self.mutate('legacy-install', path=path, module=module, replace=self.replace)
-                if self.warnings and module not in self.inventory()['modules']:
+                info = self.inventory()['modules'].get(module)
+                if not info:
                     raise StatusUnavailable('Installation completion was reported, but the add-on was not found on recheck.')
+                self.record_install(package, info['path'])
         elif package.kind == 'Extension':
             existing = [r for r in inv['repos'] if package.package_id in r['packages']]
             choices = [r for r in inv['repos'] if r['source'] == 'USER' and r['enabled']]
@@ -213,6 +232,9 @@ class Worker(QThread):
                 updated = self.inventory()
                 if status_for(package, updated, self.store) == 'Not installed':
                     raise RuntimeError('Installation failed: package was not found after command completed. ' + (out + err)[-4000:])
+                info = next(r for r in updated['repos'] if r['id'] == repo['id'])['packages'].get(package.package_id)
+                if info:
+                    self.record_install(package, info['path'])
         else:
             raise RuntimeError('Unsupported archive')
         if self.enable:
@@ -242,6 +264,7 @@ class Worker(QThread):
             inv = self.inventory()
             if any(key(lib['path']) == key(item['path']) for lib in inv['libraries']):
                 raise RuntimeError('Library removal was not saved')
+            self.forget_install(item['path'])
             if delete:
                 self.store.delete(item['path'])
             return 'Library removed; files deleted' if delete else 'Library removed; files retained'
@@ -249,4 +272,5 @@ class Worker(QThread):
         inv = self.inventory()
         if any(x.get('module') == item['module'] for x in installed_items(inv, self.store)):
             raise RuntimeError('Uninstall incomplete: item still appears in Blender')
+        self.forget_install(item['path'])
         return 'Uninstalled'
