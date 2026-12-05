@@ -389,6 +389,7 @@ class Window(QMainWindow):
         self.worker.failed.connect(self.receive_error)
         self.worker.progress.connect(self.show_progress)
         self.worker.result.connect(self.show_result)
+        self.worker.warning.connect(self.log.appendPlainText)
         self.worker.finished.connect(self.worker_finished)
         self.worker.start()
 

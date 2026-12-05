@@ -50,6 +50,7 @@ class Worker(QThread):
     failed = Signal(str)
     progress = Signal(int, int, str)
     result = Signal(int, str)
+    warning = Signal(str)
 
     def __init__(self, action, executable, store, folder='', selected=(), enable=True,
                  replace=False, destination='', delete_assets=False):
@@ -75,15 +76,24 @@ class Worker(QThread):
         return result
 
     def inventory(self):
+        def read_inventory(gui=False):
+            try:
+                return blender_call(self.executable, 'inventory', **({'gui': True} if gui else {}))
+            except BlenderShutdownCrash as exc:
+                # Inventory is read-only and the helper writes its complete reply
+                # before quitting. Preserve it even if an add-on crashes on exit.
+                self.warning.emit('Inventory completed, but Blender exited abnormally during shutdown: ' + str(exc))
+                return exc.data
+
         try:
-            inv = blender_call(self.executable, 'inventory')
+            inv = read_inventory()
             entries = list(inv['modules'].values()) + [info for repo in inv['repos'] for info in repo['packages'].values()]
             if any(item.get('enabled') and item.get('startup_error') for item in entries):
                 raise RuntimeError('A saved add-on could not load in background mode')
             return inv
         except Exception as background_error:
             try:
-                return blender_call(self.executable, 'inventory', gui=True)
+                return read_inventory(gui=True)
             except Exception as gui_error:
                 raise StatusUnavailable('Could not verify Blender status in background or with the interface.\n'
                                         f'Background: {background_error}\nInterface: {gui_error}') from gui_error

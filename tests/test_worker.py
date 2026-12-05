@@ -74,10 +74,20 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(call.call_args_list[0].args[1], 'backup')
 
     @patch('worker.blender_call')
-    def test_background_crash_falls_back_to_interface(self, call):
-        call.side_effect = [BlenderShutdownCrash('inventory', self.inventory, 123, 'crashed'), self.inventory]
+    def test_completed_inventory_survives_shutdown_crash(self, call):
+        call.side_effect = BlenderShutdownCrash('inventory', self.inventory, 123, 'crashed')
         worker = Worker('refresh', 'blender.exe', self.store)
+        warnings = []
+        worker.warning.connect(warnings.append)
         self.assertEqual(worker.inventory(), self.inventory)
+        self.assertEqual(call.call_count, 1)
+        self.assertIn('shutdown', warnings[0])
+
+    @patch('worker.blender_call')
+    def test_crashed_background_inventory_with_registration_failure_uses_interface(self, call):
+        inv = {'modules': {'sample': {'enabled': True, 'startup_error': 'GPU unavailable'}}, 'repos': []}
+        call.side_effect = [BlenderShutdownCrash('inventory', inv, 123, 'crashed'), self.inventory]
+        self.assertEqual(Worker('refresh', 'blender.exe', self.store).inventory(), self.inventory)
         self.assertEqual(call.call_args.kwargs, {'gui': True})
 
     @patch('worker.blender_call')

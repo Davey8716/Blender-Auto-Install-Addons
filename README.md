@@ -29,6 +29,8 @@ Saved enablement and startup registration errors are reported separately. A back
 
 If Blender reports that an operation completed but exits abnormally afterward, the batch log records the shutdown problem separately. The installer rechecks the saved state, using an interface-initialized Blender process when background checks fail. If neither check is reliable, it stops the batch and reports the state as unverified. Check Blender before retrying an operation with an unknown outcome.
 
+Some add-ons can crash Blender during shutdown after their background work accesses Blender data. A completed inventory remains usable in that case and the crash is recorded in the log. Update the affected add-on and check its compatibility with the selected Blender version; the installer cannot repair crashes inside third-party add-ons.
+
 ## Verification
 
 ```powershell
